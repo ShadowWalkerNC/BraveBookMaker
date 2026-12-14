@@ -1,0 +1,348 @@
+/* Brave Book Maker — warm shelf theme (PR1).
+ * Accessibility contract: 18px body text, 48px primary actions, visible
+ * focus everywhere, layout that reflows at 200% zoom. Flat CSS only:
+ * no WebGL, no GPU needed. */
+
+:root {
+  --cream: #faf5ec;
+  --cream-deep: #f1e7d6;
+  --ink: #2b2118;
+  --ink-soft: #5c4f41;
+  --accent: #9c4a1f;
+  --accent-dark: #7c3a15;
+  --accent-soft: #f6e3d3;
+  --card: #fffdf8;
+  --border: #d9c8ae;
+  --focus: #1f5fa8;
+  --shelf: #8a5a33;
+  --shelf-deep: #6e4525;
+  --radius: 12px;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 18px;
+}
+
+body {
+  margin: 0;
+  background: var(--cream);
+  color: var(--ink);
+  font-family: ui-sans-serif, system-ui, "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 1rem;
+  line-height: 1.6;
+}
+
+/* Visible focus on every interactive element. */
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+
+.skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 100;
+  background: var(--ink);
+  color: #fff;
+  padding: 0.75rem 1.25rem;
+  border-radius: 0 0 8px 8px;
+  transition: top 0.15s ease-in-out;
+}
+
+.skip-link:focus-visible {
+  top: 0;
+  color: #fff;
+}
+
+.app-shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  background: var(--ink);
+  color: var(--cream);
+  padding: 1rem 1.5rem;
+}
+
+.app-header h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  letter-spacing: 0.01em;
+}
+
+.app-header p {
+  margin: 0.25rem 0 0;
+  color: var(--cream-deep);
+  font-size: 0.95rem;
+}
+
+.app-main {
+  flex: 1;
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: 1.5rem 1.25rem 3rem;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1.25rem;
+}
+
+.toolbar h2 {
+  margin: 0;
+  font-size: 1.35rem;
+}
+
+/* Primary actions: at least 48px tall, generous touch target. */
+.btn {
+  font: inherit;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  padding: 0.6rem 1.4rem;
+  min-height: 48px;
+  min-width: 48px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  text-decoration: none;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
+.btn-primary:hover {
+  background: var(--accent-dark);
+}
+
+.btn-secondary {
+  background: var(--card);
+  border-color: var(--border);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.btn-secondary:hover {
+  border-color: var(--ink-soft);
+}
+
+.btn-danger {
+  background: transparent;
+  border-color: #b3372a;
+  color: #b3372a;
+  font-weight: 600;
+  min-height: 48px;
+}
+
+.btn[disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Shelf: warm 2D grid, reflows to one column (works at 200% zoom). */
+.shelf-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: 1.25rem;
+}
+
+.book-card {
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  border-bottom: 10px solid var(--shelf);
+}
+
+.book-card h3 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.book-card .byline {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.book-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.25rem 0 0.5rem;
+  padding: 0;
+  list-style: none;
+}
+
+.book-meta li {
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 0.15rem 0.75rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.book-card .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: auto;
+  padding-top: 0.5rem;
+}
+
+.empty-shelf {
+  background: var(--card);
+  border: 2px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 2rem;
+  text-align: center;
+}
+
+.status {
+  padding: 1rem 1.25rem;
+  border-radius: var(--radius);
+  margin-bottom: 1rem;
+}
+
+.status-error {
+  background: #fbe9e6;
+  border: 2px solid #b3372a;
+  color: #7c2318;
+}
+
+/* Reader: large calm page, big prev/next controls. */
+.reader-page {
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: clamp(1.25rem, 4vw, 3rem);
+  min-height: 16rem;
+  box-shadow: 0 2px 0 var(--cream-deep);
+}
+
+.reader-page p {
+  font-size: 1.25rem;
+  line-height: 1.8;
+  max-width: 38rem;
+  margin: 0 auto;
+}
+
+.reader-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.reader-count {
+  font-weight: 700;
+  min-width: 9rem;
+  text-align: center;
+}
+
+/* Form: roomy fields, inline errors. */
+.book-form {
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.5rem;
+  display: grid;
+  gap: 1.1rem;
+  max-width: 34rem;
+}
+
+.field label {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 0.35rem;
+}
+
+.field input,
+.field select {
+  font: inherit;
+  width: 100%;
+  padding: 0.6rem 0.8rem;
+  min-height: 48px;
+  border-radius: 8px;
+  border: 2px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+}
+
+.field .hint {
+  margin: 0.3rem 0 0;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+.field .error {
+  margin: 0.3rem 0 0;
+  font-size: 0.95rem;
+  color: #8f2418;
+  font-weight: 600;
+}
+
+.field [aria-invalid="true"] {
+  border-color: #b3372a;
+}
+
+.field input[readonly] {
+  background: var(--cream-deep);
+  font-weight: 600;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+@media (max-width: 40rem) {
+  .app-main {
+    padding: 1rem 0.9rem 2.5rem;
+  }
+
+  .reader-nav .btn {
+    flex: 1 1 100%;
+  }
+
+  .reader-count {
+    order: -1;
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

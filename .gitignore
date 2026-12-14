@@ -1,0 +1,13 @@
+# deps / build output (local-first: nothing here leaves the machine)
+/node_modules/
+/dist/
+/coverage/
+*.log
+
+# tauri
+/src-tauri/target/
+/src-tauri/gen/
+
+# os
+.DS_Store
+Thumbs.db
