@@ -4,7 +4,7 @@
 
 > A local-first Windows studio for making children’s picture books, with an editable storyboard and optional AI illustrations.
 
-**Status: unsigned local preview. This is not a public download.** There is no installer, no download, and no release. Running the app today means building from source on Windows (below).
+**Status: unsigned local preview. This is not a public download.** An unsigned Windows installer was built and hash-verified for private development. It is not a public download or a release and has not passed a clean Windows install test. Running the app today means building from source on Windows (below).
 
 ![Illustration of picture books on a shelf](assets/shelf-illustration.svg)
 
