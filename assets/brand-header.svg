@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="260" viewBox="0 0 1200 260" role="img" aria-label="Brave Book Maker banner: an open book above the project name">
+  <title>Brave Book Maker banner</title>
+  <rect width="1200" height="260" fill="#FFF7E8"/>
+  <g transform="translate(90,52)">
+    <path d="M0,40 C40,28 80,28 120,40 L120,140 C80,128 40,128 0,140 Z" fill="#F4A259" stroke="#8A4B1F" stroke-width="6"/>
+    <path d="M240,40 C200,28 160,28 120,40 L120,140 C160,128 200,128 240,140 Z" fill="#F7C873" stroke="#8A4B1F" stroke-width="6"/>
+    <line x1="120" y1="40" x2="120" y2="140" stroke="#8A4B1F" stroke-width="6"/>
+  </g>
+  <text x="380" y="120" font-family="Georgia, 'Times New Roman', serif" font-size="72" fill="#4A2C12">Brave Book Maker</text>
+  <text x="382" y="172" font-family="Georgia, 'Times New Roman', serif" font-size="28" fill="#8A5A2B">Stories live on this device.</text>
+</svg>
