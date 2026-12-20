@@ -16,7 +16,7 @@ Human-authored manuscript → local studio → approved book package
 
 ## Current status
 
-This repository contains the early Windows studio. The existing storyboard and script import are the foundation, not a finished publishing workflow. An isolated Windows build containing the native PDF command compiled. The latest native save-dialog export has **not** been verified. The Three.js shelf, public reader, accounts, publishing, payments, and print fulfillment are not live.
+The early Windows studio is being developed on feature branches. The default branch currently carries project documentation. The existing storyboard and script import are the foundation, not a finished publishing workflow. An isolated Windows build containing the native PDF command compiled. The latest native save-dialog export has **not** been verified. The Three.js shelf, public reader, accounts, publishing, payments, and print fulfillment are not live.
 
 ## Release plan
 
