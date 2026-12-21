@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { getBook } from "../api";
+  import { exportPublication, getBook } from "../api";
   import type { BookWithPages } from "../types";
 
   interface Props {
@@ -12,6 +12,9 @@
   let loaded = $state<BookWithPages | null>(null);
   let error = $state<string | null>(null);
   let index = $state(0);
+  let exporting = $state(false);
+  let exportPath = $state<string | null>(null);
+  let exportError = $state<string | null>(null);
   let touchStartX = $state<number | null>(null);
 
   $effect(() => {
@@ -27,6 +30,20 @@
 
   let pageCount = $derived(loaded?.pages.length ?? 0);
   let current = $derived(loaded?.pages[index] ?? null);
+
+  async function savePublication() {
+    if (exporting || !loaded || pageCount === 0) return;
+    exporting = true;
+    exportPath = null;
+    exportError = null;
+    try {
+      exportPath = await exportPublication(loaded.book.id);
+    } catch (e: unknown) {
+      exportError = e instanceof Error ? e.message : String(e);
+    } finally {
+      exporting = false;
+    }
+  }
 
   function prev() {
     if (index > 0) index -= 1;
@@ -63,8 +80,17 @@
   </button>
   {#if loaded}
     <h2 tabindex="-1">{loaded.book.title}</h2>
+    <button type="button" class="btn btn-secondary" onclick={savePublication} disabled={exporting || pageCount === 0}>
+      {exporting ? "Exporting…" : "Export book file"}
+    </button>
   {/if}
 </div>
+
+{#if exportError}
+  <p class="status status-error" role="alert">Could not export this book. {exportError}</p>
+{:else if exportPath}
+  <p class="status" role="status">Exported a text-only Pagemaster book file to <strong>{exportPath}</strong>.</p>
+{/if}
 
 {#if error}
   <div class="status status-error" role="alert">
