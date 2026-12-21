@@ -168,7 +168,7 @@ pub fn get_book(path: &Path, id: &str) -> Result<BookWithPages, String> {
     Ok(BookWithPages { book, pages })
 }
 
-fn placeholder_page_text(page_number: i64, page_count: i64, title: &str) -> String {
+pub(crate) fn placeholder_page_text(page_number: i64, page_count: i64, title: &str) -> String {
     format!(
         "Page {page_number} of {page_count} — “{title}” starts here. Write this page in the storyboard slice; your words will live on this device."
     )
