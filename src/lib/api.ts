@@ -17,3 +17,7 @@ export async function createBook(input: NewBookInput): Promise<BookWithPages> {
 export async function deleteBook(id: string): Promise<void> {
   return invoke<void>("delete_book", { id });
 }
+
+export async function exportPublication(id: string): Promise<string> {
+  return invoke<string>("export_publication", { id });
+}
