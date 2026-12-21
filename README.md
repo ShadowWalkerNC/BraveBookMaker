@@ -1,10 +1,23 @@
 # Pagemaster
 
-**A local-first book studio and a free digital library in development.** Authors bring their own writing. Readers discover published books on an animated Three.js shelf.
+![Pagemaster banner: concept art of an illustrated library shelf, not a screenshot](docs/assets/pagemaster-shelf-concept.svg)
 
-```text
-Human-authored manuscript → local studio → approved book package
-          → free library → animated shelf → accessible reader → share link
+**A local-first book studio and a free digital library in development.** Authors bring their own writing. The planned reader lets people discover published books on an animated Three.js shelf.
+
+## How a book goes from draft to reader
+
+**Target workflow:** The manuscript stays on the author’s computer. Only an edition the author approves enters the public library.
+
+```mermaid
+flowchart LR
+    subgraph Local["Private author workspace"]
+        A["Human-authored manuscript"] --> B["Storyboard and assets"]
+        B --> C["Preview and validate"]
+    end
+    C --> D{"Author approves publication?"}
+    D -->|Not yet| B
+    D -->|Publish| E["Approved edition"]
+    E --> F["Free library and share link"]
 ```
 
 ## What this project is
@@ -14,9 +27,24 @@ Human-authored manuscript → local studio → approved book package
 - **Free participation:** Reading, sharing, and publishing eligible books are intended to be free. Authors sign in and accept the publishing terms before making a book public. Public access is for approved editions, not private drafts or source assets.
 - **Human-authored policy:** AI-assisted illustration and voiceover are optional. The studio will not provide AI story, script, or curriculum writing or rewriting. Authors may use their own artwork and recordings. Attestation and reporting support this policy; no automated detector is presented as proof of authorship.
 
+## How the reader uses a published book
+
+**Target design:** The animated shelf and the reduced-motion list both open the same edition. The book determines what the reader shows; uploaded books do not run code.
+
+```mermaid
+flowchart TD
+    A["Free library"] --> B["Animated Three.js shelf"]
+    A --> C["Accessible list and reduced motion"]
+    B --> D["Same structured book reader"]
+    C --> D
+    D --> E["Page text and illustrations"]
+    D --> F["Optional narration or tap-to-play sound"]
+    D --> G["Author-selected exercises"]
+```
+
 ## Current status
 
-The early Windows studio is being developed on feature branches. The default branch currently carries project documentation. The existing storyboard and script import are the foundation, not a finished publishing workflow. An isolated Windows build containing the native PDF command compiled. The latest native save-dialog export has **not** been verified. The Three.js shelf, public reader, accounts, publishing, payments, and print fulfillment are not live.
+The early Windows studio is being developed on feature branches. The default branch currently carries project documentation. The existing storyboard and script import are the foundation, not a finished publishing workflow. An isolated Windows build containing the native PDF command compiled. The latest native save-dialog export has **not** been verified. A flat reader prototype and standalone book-package tests have run in disposable copies; they are not a joined export-to-reader workflow. The Three.js shelf, public reader, accounts, publishing, payments, and print fulfillment are not live.
 
 ## Release plan
 

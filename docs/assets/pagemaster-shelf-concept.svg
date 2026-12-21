@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="360" viewBox="0 0 1120 360" role="img" aria-labelledby="title desc">
+<title id="title">Pagemaster — From manuscript to library shelf</title>
+<desc id="desc">A concept illustration of a midnight-blue library shelf with colorful book spines and a gold book pulled forward. The project is in development.</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#142f37"/><stop offset="1" stop-color="#071820"/></linearGradient>
+  <linearGradient id="paper" x2="0" y2="1"><stop stop-color="#fff0c9"/><stop offset="1" stop-color="#d4aa72"/></linearGradient>
+  <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M 24 0 H 0 V 24" fill="none" stroke="#f6e4be" stroke-opacity=".075"/></pattern>
+</defs>
+<rect x="1" y="1" width="1118" height="358" rx="26" fill="url(#bg)" stroke="#34525a"/>
+<rect x="12" y="12" width="1096" height="336" rx="20" fill="url(#grid)"/>
+<path d="M604 50 V308" stroke="#8ba39c" stroke-opacity=".45"/>
+<g font-family="system-ui, sans-serif">
+  <rect x="52" y="55" width="210" height="31" rx="15.5" fill="#253c40" stroke="#a58b60"/>
+  <text x="157" y="75" text-anchor="middle" fill="#f4dba9" font-size="12" font-weight="700" letter-spacing="2">LIBRARY IN DEVELOPMENT</text>
+  <text x="49" y="161" fill="#fff2d4" font-family="Georgia, serif" font-size="72" font-weight="700">Pagemaster</text>
+  <text x="54" y="212" fill="#dce8e2" font-size="22">From manuscript to library shelf.</text>
+  <path d="M54 244 H530" stroke="#bd9f69" stroke-opacity=".75"/>
+  <text x="54" y="280" fill="#f2d5a1" font-size="15" font-weight="700" letter-spacing="1.4">WRITE LOCALLY</text>
+  <text x="197" y="280" fill="#a2bdb3" font-size="16">→</text>
+  <text x="225" y="280" fill="#f2d5a1" font-size="15" font-weight="700" letter-spacing="1.4">PUBLISH BY CHOICE</text>
+  <text x="407" y="280" fill="#a2bdb3" font-size="16">→</text>
+  <text x="435" y="280" fill="#f2d5a1" font-size="15" font-weight="700" letter-spacing="1.4">READ FREE</text>
+</g>
+<g transform="translate(650 28)">
+  <path d="M28 247 V94 Q28 20 202 20 Q376 20 376 94 V247" fill="#0b1f28" stroke="#55736d" stroke-width="2"/>
+  <path d="M49 226 V100 Q49 43 202 43 Q355 43 355 100 V226" fill="none" stroke="#294750"/>
+  <rect x="68" y="112" width="44" height="130" rx="4" fill="#40776c" stroke="#9cc4ab"/>
+  <path d="M72 131 H108 M72 222 H108" stroke="#d6d5a3" stroke-width="2"/>
+  <rect x="116" y="90" width="34" height="152" rx="4" fill="#9b514a" stroke="#d3927c"/>
+  <path d="M120 110 H146 M120 222 H146" stroke="#f2cfad" stroke-width="2"/>
+  <rect x="154" y="119" width="37" height="123" rx="4" fill="#466986" stroke="#83a7c1"/>
+  <path d="M158 135 H187 M158 222 H187" stroke="#bed2ca" stroke-width="2"/>
+  <rect x="278" y="102" width="32" height="140" rx="4" fill="#416251" stroke="#779b82"/>
+  <path d="M282 122 H306 M282 222 H306" stroke="#c6b88b" stroke-width="2"/>
+  <rect x="314" y="128" width="24" height="114" rx="4" fill="#724d70" stroke="#b68ba6"/>
+  <path d="M318 147 H334 M318 222 H334" stroke="#e4cfb1" stroke-width="2"/>
+  <path d="M25 241 H379 L367 256 H37 Z" fill="#b7945f"/>
+  <path d="M42 258 H362 V266 H42 Z" fill="#284850"/>
+  <g transform="translate(195 82) rotate(-10 31 84)">
+    <rect x="7" y="8" width="72" height="168" rx="7" fill="#051217" opacity=".55"/>
+    <rect x="0" y="0" width="70" height="168" rx="6" fill="#b3884d" stroke="#efc785" stroke-width="2"/>
+    <path d="M12 5 H69 V162 H12 Z" fill="url(#paper)"/>
+    <path d="M13 5 V163 M19 24 H61 M19 144 H61" fill="none" stroke="#8b6239" stroke-width="1.5"/>
+    <path d="M40 57 L45 73 L62 78 L45 83 L40 99 L35 83 L18 78 L35 73 Z" fill="#24605f"/>
+    <circle cx="40" cy="78" r="4" fill="#fce8be"/>
+  </g>
+  <text x="202" y="298" text-anchor="middle" fill="#c8d8ce" font-family="system-ui, sans-serif" font-size="12" font-weight="600" letter-spacing="2">SHELF CONCEPT ART</text>
+</g>
+</svg>
