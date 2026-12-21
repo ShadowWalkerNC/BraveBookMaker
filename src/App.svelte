@@ -20,7 +20,7 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && view.name !== "shelf") goShelf();
+    if (event.key === "Escape" && view.name === "new") goShelf();
   }
 
   function handleCreated(created: BookWithPages) {

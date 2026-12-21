@@ -3,7 +3,7 @@ mod models;
 mod publication;
 
 use db::db_path;
-use models::{Book, BookWithPages, NewBookInput};
+use models::{Book, BookWithPages, NewBookInput, Page};
 use std::path::PathBuf;
 use tauri::{Manager, State};
 
@@ -29,6 +29,17 @@ fn create_book(state: State<'_, DbState>, input: NewBookInput) -> Result<BookWit
 #[tauri::command]
 fn delete_book(state: State<'_, DbState>, id: String) -> Result<(), String> {
     db::delete_book(&state.path, &id)
+}
+
+#[tauri::command]
+fn save_page_text(
+    state: State<'_, DbState>,
+    id: String,
+    page_number: i64,
+    original_text: String,
+    text: String,
+) -> Result<Page, String> {
+    db::save_page_text(&state.path, &id, page_number, &original_text, &text)
 }
 
 #[tauri::command]
@@ -63,6 +74,7 @@ pub fn run() {
             get_book,
             create_book,
             delete_book,
+            save_page_text,
             export_publication
         ])
         .run(tauri::generate_context!())

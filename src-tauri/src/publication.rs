@@ -24,7 +24,7 @@ struct PublicationPage<'a> {
     text: &'a str,
 }
 
-fn blank(text: &str) -> bool {
+pub(crate) fn blank(text: &str) -> bool {
     text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
         .is_empty()
 }
@@ -32,7 +32,7 @@ fn blank(text: &str) -> bool {
 // Export only plain story text. This is deliberately more conservative than the
 // reader's markup checks: reject any HTML-like tag or declaration and JS URL,
 // but allow ordinary math such as "2 < 3". Never sanitize away the author's text.
-fn contains_markup(text: &str) -> bool {
+pub(crate) fn contains_markup(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     if lower.match_indices("javascript").any(|(index, matched)| {
         lower[index + matched.len()..]
@@ -160,6 +160,31 @@ mod tests {
             assert_eq!(page["id"].as_str(), Some(expected_id.as_str()));
             assert_eq!(page["text"], expected_text);
         }
+    }
+
+    #[test]
+    fn newly_written_book_can_be_exported_in_page_order() {
+        let folder = tempfile::tempdir().unwrap();
+        let db_path = db::db_path(folder.path());
+        db::init_db(&db_path).unwrap();
+        let input = NewBookInput {
+            title: "Test story".into(),
+            author: "Test author".into(),
+            age_band: db::SAMPLE_AGE_BAND.into(),
+            page_count: 4,
+        };
+        let book = db::create_book(&db_path, &input).unwrap();
+        for page in book.pages.iter().rev() {
+            let text = format!("Story page {}.", page.page_number);
+            db::save_page_text(&db_path, &book.book.id, page.page_number, &page.text, &text).unwrap();
+        }
+        let reopened = db::get_book(&db_path, &book.book.id).unwrap();
+        let path = save(&reopened, folder.path()).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(json["title"], "Test story");
+        assert_eq!(json["pages"].as_array().unwrap().len(), 4);
+        assert_eq!(json["pages"][0]["text"], "Story page 1.");
+        assert_eq!(json["pages"][3]["text"], "Story page 4.");
     }
 
     #[test]

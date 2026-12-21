@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Book, BookWithPages, NewBookInput } from "./types";
+import type { Book, BookWithPages, NewBookInput, Page } from "./types";
 
 /** All persistence is local: these commands hit the bundled SQLite database. */
 export async function listBooks(): Promise<Book[]> {
@@ -20,4 +20,13 @@ export async function deleteBook(id: string): Promise<void> {
 
 export async function exportPublication(id: string): Promise<string> {
   return invoke<string>("export_publication", { id });
+}
+
+export async function savePageText(
+  id: string,
+  pageNumber: number,
+  originalText: string,
+  text: string,
+): Promise<Page> {
+  return invoke<Page>("save_page_text", { id, pageNumber, originalText, text });
 }
