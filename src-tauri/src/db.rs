@@ -168,7 +168,7 @@ pub fn get_book(path: &Path, id: &str) -> Result<BookWithPages, String> {
     Ok(BookWithPages { book, pages })
 }
 
-fn placeholder_page_text(page_number: i64, page_count: i64, title: &str) -> String {
+pub(crate) fn placeholder_page_text(page_number: i64, page_count: i64, title: &str) -> String {
     format!(
         "Page {page_number} of {page_count} — “{title}” starts here. Write this page in the storyboard slice; your words will live on this device."
     )
@@ -211,6 +211,61 @@ pub fn create_book(path: &Path, input: &NewBookInput) -> Result<BookWithPages, S
         updated_at: now,
     };
     Ok(BookWithPages { book, pages })
+}
+
+const MAX_PAGE_TEXT_BYTES: usize = 32 * 1024;
+
+pub fn save_page_text(
+    path: &Path,
+    id: &str,
+    page_number: i64,
+    original_text: &str,
+    text: &str,
+) -> Result<Page, String> {
+    if id.trim().is_empty() || page_number < 1 {
+        return Err("Choose an existing book and page.".into());
+    }
+    if crate::publication::blank(text) || text.len() > MAX_PAGE_TEXT_BYTES {
+        return Err("Enter plain story text between 1 byte and 32 KiB.".into());
+    }
+    if crate::publication::contains_markup(text) {
+        return Err("Use plain story text, without HTML or executable links.".into());
+    }
+
+    let mut conn = open(path)?;
+    migrate(&conn)?;
+    let tx = conn.transaction().map_err(|e| format!("Could not begin page save: {e}"))?;
+    // Match the book and page together; the original text prevents stale saves
+    // from overwriting a page already changed in another editor.
+    let changed = tx.execute(
+        "UPDATE pages SET text = ?1
+         WHERE book_id = ?2 AND page_number = ?3 AND text = ?4
+         AND EXISTS (
+             SELECT 1 FROM books
+             WHERE id = ?2 AND NOT (
+                 title = ?5 AND author = ?6 AND age_band = ?7
+                 AND EXISTS (
+                     SELECT 1 FROM pages AS first_page WHERE first_page.book_id = ?2
+                     AND first_page.page_number = 1 AND first_page.text = ?8
+                 )
+             )
+         )",
+        params![text, id, page_number, original_text, SAMPLE_TITLE, SAMPLE_AUTHOR, SAMPLE_AGE_BAND, SAMPLE_PAGES[0]],
+    )
+    .map_err(|e| format!("Could not save the page: {e}"))?;
+    if changed != 1 {
+        return Err("This page changed, no longer exists, or is part of the read-only sample.".into());
+    }
+    let updated = tx.execute(
+        "UPDATE books SET updated_at = ?1 WHERE id = ?2",
+        params![now_unix_secs(), id],
+    )
+    .map_err(|e| format!("Could not update the book: {e}"))?;
+    if updated != 1 {
+        return Err("This book no longer exists.".into());
+    }
+    tx.commit().map_err(|e| format!("Could not finish saving the page: {e}"))?;
+    Ok(Page { page_number, text: text.to_owned() })
 }
 
 pub fn delete_book(path: &Path, id: &str) -> Result<(), String> {
@@ -272,6 +327,42 @@ mod tests {
         assert_eq!(books.len(), 2, "sample plus new book");
         let fetched = get_book(&path, &created.book.id).expect("get");
         assert_eq!(fetched, created);
+    }
+
+    #[test]
+    fn saves_and_reopens_a_page_without_touching_another_book_or_the_sample() {
+        let (_dir, path) = temp_db();
+        init_db(&path).unwrap();
+        let sample_id = list_books(&path).unwrap().remove(0).id;
+        let first = create_book(&path, &sample_input()).unwrap();
+        let second = create_book(&path, &sample_input()).unwrap();
+        let text = "The moon was bright.\nThe tide was quiet.";
+        let saved = save_page_text(&path, &first.book.id, 2, &first.pages[1].text, text).unwrap();
+        assert_eq!(saved.text, text);
+        let reopened = get_book(&path, &first.book.id).unwrap();
+        assert_eq!(reopened.pages[0], first.pages[0]);
+        assert_eq!(reopened.pages[1], saved);
+        assert_eq!(get_book(&path, &second.book.id).unwrap().pages, second.pages);
+        assert!(save_page_text(&path, &sample_id, 1, SAMPLE_PAGES[0], text).is_err());
+        assert_eq!(get_book(&path, &sample_id).unwrap().pages[0].text, SAMPLE_PAGES[0]);
+    }
+
+    #[test]
+    fn invalid_missing_and_stale_page_saves_do_not_replace_text() {
+        let (_dir, path) = temp_db();
+        init_db(&path).unwrap();
+        let book = create_book(&path, &sample_input()).unwrap();
+        let id = &book.book.id;
+        let original = &book.pages[0].text;
+        assert!(save_page_text(&path, id, 0, original, "Story").is_err());
+        assert!(save_page_text(&path, "missing", 1, original, "Story").is_err());
+        assert!(save_page_text(&path, id, 99, original, "Story").is_err());
+        assert!(save_page_text(&path, id, 1, original, "  ").is_err());
+        assert!(save_page_text(&path, id, 1, original, "<script>text</script>").is_err());
+        assert!(save_page_text(&path, id, 1, original, &"é".repeat(16_385)).is_err());
+        save_page_text(&path, id, 1, original, "First save.").unwrap();
+        assert!(save_page_text(&path, id, 1, original, "Stale edit.").is_err());
+        assert_eq!(get_book(&path, id).unwrap().pages[0].text, "First save.");
     }
 
     #[test]

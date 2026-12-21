@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { createBook, deleteBook, getBook, listBooks } from "./api";
+import { createBook, deleteBook, getBook, listBooks, savePageText } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -28,6 +28,18 @@ describe("api commands", () => {
     mockedInvoke.mockResolvedValue({ book: {}, pages: [] });
     await createBook(input);
     expect(mockedInvoke).toHaveBeenCalledWith("create_book", { input });
+  });
+
+  it("savePageText passes the book, page, original text, and draft", async () => {
+    const result = { page_number: 2, text: "New text." };
+    mockedInvoke.mockResolvedValue(result);
+    await expect(savePageText("book-id", 2, "Old text.", "New text.")).resolves.toEqual(result);
+    expect(mockedInvoke).toHaveBeenCalledWith("save_page_text", {
+      id: "book-id",
+      pageNumber: 2,
+      originalText: "Old text.",
+      text: "New text.",
+    });
   });
 
   it("deleteBook passes the id through", async () => {
