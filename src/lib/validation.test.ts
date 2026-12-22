@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateBookInput, isValidBookInput } from "./validation";
+import { containsMarkup, validateBookInput, isValidBookInput } from "./validation";
 import type { NewBookInput } from "./types";
 
 const valid: NewBookInput = {
@@ -9,15 +9,34 @@ const valid: NewBookInput = {
   page_count: 12,
 };
 
+describe("containsMarkup", () => {
+  it("allows ordinary prose and math comparisons", () => {
+    expect(containsMarkup("2 < 3")).toBe(false);
+    expect(containsMarkup("x < y and y > z")).toBe(false);
+    expect(containsMarkup("Bramble the Brave Bunny")).toBe(false);
+  });
+
+  it("rejects HTML-like tags and javascript URLs", () => {
+    expect(containsMarkup("<script>alert(1)</script>")).toBe(true);
+    expect(containsMarkup("<b>bold</b>")).toBe(true);
+    expect(containsMarkup("<!-- comment -->")).toBe(true);
+    expect(containsMarkup("javascript \t: void(0)")).toBe(true);
+  });
+});
+
 describe("validateBookInput", () => {
   it("accepts a complete valid input", () => {
     expect(validateBookInput(valid)).toEqual({});
     expect(isValidBookInput(valid)).toBe(true);
   });
 
-  it("rejects blank title and author", () => {
+  it("rejects blank, overlong, and markup title and author", () => {
     expect(validateBookInput({ ...valid, title: "   " })).toHaveProperty("title");
+    expect(validateBookInput({ ...valid, title: "A".repeat(121) })).toHaveProperty("title");
+    expect(validateBookInput({ ...valid, title: "<b>Nope</b>" })).toHaveProperty("title");
     expect(validateBookInput({ ...valid, author: "" })).toHaveProperty("author");
+    expect(validateBookInput({ ...valid, author: "B".repeat(121) })).toHaveProperty("author");
+    expect(validateBookInput({ ...valid, author: "<img src=x>" })).toHaveProperty("author");
   });
 
   it("rejects unknown age bands", () => {

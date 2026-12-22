@@ -1,27 +1,55 @@
-//! Text-only Pagemaster publication v1 export from the local shelf.
-use crate::{db, models::BookWithPages};
-use serde::Serialize;
+//! Pagemaster publication format v1: encode, decode, validate, save, and load.
+//!
+//! Format v1 is a single UTF-8 JSON file with full book metadata, ordered pages
+//! carrying persistent UUIDs, and an `assets` array that must be empty in v1
+//! (reserved for a future media-bundle milestone).
+
+use crate::models::{
+    AGE_BANDS, AUTHOR_MAX_CHARS, BookWithPages, PAGE_COUNT_MAX, PAGE_COUNT_MIN, TITLE_MAX_CHARS,
+    TRIM_SQUARE_8X8,
+};
+use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    path::{Path, PathBuf},
+    collections::HashSet,
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    path::Path,
 };
 
-const MAX_PACKAGE_BYTES: usize = 256 * 1024;
+pub(crate) const FORMAT_ID: &str = "pagemaster-publication";
+pub(crate) const FORMAT_VERSION: u8 = 1;
+pub(crate) const MAX_PACKAGE_BYTES: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_PAGE_TEXT_BYTES: usize = 32 * 1024;
+const MAX_ID_LEN: usize = 128;
+const MAX_TIMESTAMP_LEN: usize = 64;
 
-#[derive(Serialize)]
-struct Publication<'a> {
-    format: &'static str,
-    version: u8,
-    id: &'a str,
-    title: &'a str,
-    pages: Vec<PublicationPage<'a>>,
+fn valid_identifier(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_ID_LEN
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-#[derive(Serialize)]
-struct PublicationPage<'a> {
-    id: String,
-    text: &'a str,
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct Publication {
+    pub format: String,
+    pub version: u8,
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub age_band: String,
+    pub trim: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub pages: Vec<PublicationPage>,
+    pub assets: Vec<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct PublicationPage {
+    pub id: String,
+    pub text: String,
 }
 
 pub(crate) fn blank(text: &str) -> bool {
@@ -29,9 +57,8 @@ pub(crate) fn blank(text: &str) -> bool {
         .is_empty()
 }
 
-// Export only plain story text. This is deliberately more conservative than the
-// reader's markup checks: reject any HTML-like tag or declaration and JS URL,
-// but allow ordinary math such as "2 < 3". Never sanitize away the author's text.
+/// Reject HTML-like tags (`<tag>`, `</tag>`, `<!--`, `<?xml`) and `javascript:`
+/// URLs while allowing ordinary prose and math such as `"2 < 3"` and `"x < y"`.
 pub(crate) fn contains_markup(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     if lower.match_indices("javascript").any(|(index, matched)| {
@@ -42,180 +69,280 @@ pub(crate) fn contains_markup(text: &str) -> bool {
         return true;
     }
     lower.match_indices('<').any(|(index, _)| {
-        lower[index + 1..]
-            .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-            .trim_start_matches('/')
-            .trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic() || matches!(c, '!' | '?'))
+        let rest = &lower[index + 1..];
+        let mut chars = rest.chars();
+        match chars.next() {
+            Some('/') => chars.next().is_some_and(|c| c.is_ascii_alphabetic()),
+            Some(c) => c.is_ascii_alphabetic() || matches!(c, '!' | '?'),
+            None => false,
+        }
     })
 }
 
-fn encode(source: &BookWithPages) -> Result<Vec<u8>, String> {
-    let book = &source.book;
-    if blank(&book.id) || blank(&book.title) || contains_markup(&book.title) {
-        return Err("Export needs a book ID and a plain-text title.".into());
+pub(crate) fn validate_metadata(pub_data: &Publication) -> Result<(), String> {
+    if pub_data.format != FORMAT_ID {
+        return Err("This file is not a Pagemaster book package.".into());
     }
-    if source.pages.is_empty() || usize::try_from(book.page_count).ok() != Some(source.pages.len()) {
-        return Err("This book is missing one or more pages.".into());
+    if pub_data.version != FORMAT_VERSION {
+        return Err(format!(
+            "Unsupported Pagemaster book format version: {}.",
+            pub_data.version
+        ));
     }
-    let mut ordered: Vec<_> = source.pages.iter().collect();
-    ordered.sort_unstable_by_key(|page| page.page_number);
-    let mut pages = Vec::with_capacity(ordered.len());
-    for (index, page) in ordered.into_iter().enumerate() {
+    if !valid_identifier(&pub_data.id) {
+        return Err("Export needs a valid book ID.".into());
+    }
+    if pub_data.created_at.len() > MAX_TIMESTAMP_LEN
+        || pub_data.updated_at.len() > MAX_TIMESTAMP_LEN
+    {
+        return Err("Book timestamps are too long.".into());
+    }
+    let title = pub_data.title.trim();
+    if title.is_empty() || title.chars().count() > TITLE_MAX_CHARS || contains_markup(title) {
+        return Err("Book title must be plain text (1–120 characters).".into());
+    }
+    let author = pub_data.author.trim();
+    if author.is_empty() || author.chars().count() > AUTHOR_MAX_CHARS || contains_markup(author) {
+        return Err("Author must be plain text (1–120 characters).".into());
+    }
+    if !AGE_BANDS.contains(&pub_data.age_band.as_str()) {
+        return Err(format!("Age band must be one of {}.", AGE_BANDS.join(", ")));
+    }
+    if pub_data.trim != TRIM_SQUARE_8X8 {
+        return Err(format!("Unsupported trim size: {}.", pub_data.trim));
+    }
+    if !pub_data.assets.is_empty() {
+        return Err("Release 1 book packages must have an empty assets list.".into());
+    }
+    let page_count = i64::try_from(pub_data.pages.len()).unwrap_or(i64::MAX);
+    if !(PAGE_COUNT_MIN..=PAGE_COUNT_MAX).contains(&page_count) {
+        return Err(format!(
+            "Book must contain between {PAGE_COUNT_MIN} and {PAGE_COUNT_MAX} pages."
+        ));
+    }
+    let mut seen_ids = HashSet::with_capacity(pub_data.pages.len());
+    for (index, page) in pub_data.pages.iter().enumerate() {
         let number = index + 1;
-        if usize::try_from(page.page_number).ok() != Some(number) {
-            return Err("This book must have one page for each consecutive page number.".into());
+        if !valid_identifier(&page.id) {
+            return Err(format!("Page {number} is missing a valid stable ID."));
         }
-        if blank(&page.text)
-            || page.text == db::placeholder_page_text(page.page_number, book.page_count, &book.title)
-        {
-            return Err(format!("Page {number} is unfinished. Add the story text before exporting."));
+        if !seen_ids.insert(page.id.as_str()) {
+            return Err(format!("Page {number} has a duplicate page ID."));
+        }
+        if blank(&page.text) {
+            return Err(format!(
+                "Page {number} is unfinished. Add the story text before exporting."
+            ));
+        }
+        if page.text.len() > MAX_PAGE_TEXT_BYTES {
+            return Err(format!("Page {number} exceeds the 32 KiB text limit."));
         }
         if contains_markup(&page.text) {
-            return Err(format!("Page {number} contains markup. Export accepts plain story text only."));
+            return Err(format!(
+                "Page {number} contains markup. Export accepts plain story text only."
+            ));
         }
-        pages.push(PublicationPage {
-            id: format!("{}-p{number}", book.id),
-            text: &page.text,
-        });
-    }
-
-    let mut output = serde_json::to_vec(&Publication {
-        format: "pagemaster-publication",
-        version: 1,
-        id: &book.id,
-        title: &book.title,
-        pages,
-    })
-    .map_err(|error| format!("Could not encode the publication: {error}"))?;
-    output.push(b'\n');
-    if output.len() > MAX_PACKAGE_BYTES {
-        return Err("Publication exceeds the shelf reader's 256 KiB limit.".into());
-    }
-    Ok(output)
-}
-
-fn write_new(path: &Path, output: &[u8]) -> Result<(), String> {
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|error| format!("Could not create a new export in Downloads: {error}"))?;
-    let result = file.write_all(output).and_then(|()| file.sync_all());
-    drop(file);
-    if let Err(error) = result {
-        let cleanup = fs::remove_file(path);
-        return Err(if cleanup.is_ok() {
-            format!("Could not finish the export; the incomplete file was removed: {error}")
-        } else {
-            format!("Could not finish the export. An incomplete file may remain in Downloads: {error}")
-        });
     }
     Ok(())
 }
 
-/// Save only within the Downloads folder resolved by Tauri. The frontend can
-/// request a book ID, not a file name or path. No existing file is overwritten.
-pub(crate) fn save(source: &BookWithPages, downloads: &Path) -> Result<PathBuf, String> {
+pub(crate) fn from_book(source: &BookWithPages) -> Result<Publication, String> {
+    let book = &source.book;
+    if source.pages.is_empty() || usize::try_from(book.page_count).ok() != Some(source.pages.len())
+    {
+        return Err("This book is missing one or more pages.".into());
+    }
+    let mut ordered: Vec<_> = source.pages.iter().collect();
+    ordered.sort_unstable_by_key(|page| page.position);
+    let mut pages = Vec::with_capacity(ordered.len());
+    for (index, page) in ordered.into_iter().enumerate() {
+        let number = index + 1;
+        if usize::try_from(page.position).ok() != Some(number) {
+            return Err("This book must have one page for each consecutive page number.".into());
+        }
+        pages.push(PublicationPage {
+            id: page.id.clone(),
+            text: page.text.clone(),
+        });
+    }
+    let pub_data = Publication {
+        format: FORMAT_ID.to_string(),
+        version: FORMAT_VERSION,
+        id: book.id.clone(),
+        title: book.title.clone(),
+        author: book.author.clone(),
+        age_band: book.age_band.clone(),
+        trim: book.trim.clone(),
+        created_at: book.created_at.clone(),
+        updated_at: book.updated_at.clone(),
+        pages,
+        assets: Vec::new(),
+    };
+    validate_metadata(&pub_data)?;
+    Ok(pub_data)
+}
+
+pub(crate) fn encode(source: &BookWithPages) -> Result<Vec<u8>, String> {
+    let pub_data = from_book(source)?;
+    let mut output = serde_json::to_vec_pretty(&pub_data)
+        .map_err(|error| format!("Could not encode the publication: {error}"))?;
+    output.push(b'\n');
+    if output.len() > MAX_PACKAGE_BYTES {
+        return Err("Publication exceeds the 4 MiB limit.".into());
+    }
+    Ok(output)
+}
+
+pub(crate) fn decode(bytes: &[u8]) -> Result<Publication, String> {
+    if bytes.len() > MAX_PACKAGE_BYTES {
+        return Err("Book file exceeds the 4 MiB limit.".into());
+    }
+    let pub_data: Publication = serde_json::from_slice(bytes)
+        .map_err(|error| format!("Could not read book package JSON: {error}"))?;
+    validate_metadata(&pub_data)?;
+    Ok(pub_data)
+}
+
+fn write_atomic(path: &Path, output: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| "Choose a valid folder to save the book file.".to_string())?;
+    let tmp_path = parent.join(format!(".pagemaster-tmp-{}.json", uuid::Uuid::new_v4()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .map_err(|error| format!("Could not create export file: {error}"))?;
+    let result = file.write_all(output).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = result {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Could not finish writing the book file: {error}"));
+    }
+    if let Err(error) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Could not save the book file: {error}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn save_to_path(source: &BookWithPages, path: &Path) -> Result<(), String> {
     let output = encode(source)?;
-    let path = downloads.join(format!("Pagemaster-{}.json", uuid::Uuid::new_v4()));
-    write_new(&path, &output)?;
-    Ok(path)
+    write_atomic(path, &output)
+}
+
+pub(crate) fn load_from_path(path: &Path) -> Result<Publication, String> {
+    let file = File::open(path).map_err(|error| format!("Could not open book file: {error}"))?;
+    let mut bytes = Vec::new();
+    file.take((MAX_PACKAGE_BYTES as u64) + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("Could not read book file: {error}"))?;
+    decode(&bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::{self, Database};
     use crate::models::NewBookInput;
 
-    fn sample(db_path: &Path) -> BookWithPages {
-        db::init_db(db_path).unwrap();
-        let book = db::list_books(db_path).unwrap().remove(0);
-        db::get_book(db_path, &book.id).unwrap()
-    }
-
     #[test]
-    fn saves_fictional_sample_in_stable_order_with_reader_v1_shape() {
+    fn round_trips_full_metadata_and_persistent_page_ids() {
         let folder = tempfile::tempdir().unwrap();
-        let mut book = sample(&db::db_path(folder.path()));
-        book.pages.reverse();
-        let saved = save(&book, folder.path()).unwrap();
-        assert_eq!(saved.parent(), Some(folder.path()));
-        assert_eq!(saved.extension().and_then(|value| value.to_str()), Some("json"));
-
-        let stored = fs::read(saved).unwrap();
-        assert_eq!(stored, encode(&book).unwrap());
-        assert!(stored.len() <= MAX_PACKAGE_BYTES);
-        let parsed: serde_json::Value = serde_json::from_slice(&stored).unwrap();
-        assert_eq!(parsed["format"], "pagemaster-publication");
-        assert_eq!(parsed["version"], 1);
-        assert_eq!(parsed["id"].as_str(), Some(book.book.id.as_str()));
-        assert_eq!(parsed["title"], db::SAMPLE_TITLE);
-        let pages = parsed["pages"].as_array().unwrap();
-        assert_eq!(pages.len(), db::SAMPLE_PAGES.len());
-        for (index, (page, expected_text)) in pages.iter().zip(db::SAMPLE_PAGES).enumerate() {
-            let expected_id = format!("{}-p{}", book.book.id, index + 1);
-            assert_eq!(page["id"].as_str(), Some(expected_id.as_str()));
-            assert_eq!(page["text"], expected_text);
-        }
-    }
-
-    #[test]
-    fn newly_written_book_can_be_exported_in_page_order() {
-        let folder = tempfile::tempdir().unwrap();
-        let db_path = db::db_path(folder.path());
-        db::init_db(&db_path).unwrap();
+        let database = Database::open(&db::db_path(folder.path())).unwrap();
         let input = NewBookInput {
-            title: "Test story".into(),
-            author: "Test author".into(),
-            age_band: db::SAMPLE_AGE_BAND.into(),
+            title: "Starlight Boat".into(),
+            author: "Jordan".into(),
+            age_band: "4-7".into(),
             page_count: 4,
         };
-        let book = db::create_book(&db_path, &input).unwrap();
-        for page in book.pages.iter().rev() {
-            let text = format!("Story page {}.", page.page_number);
-            db::save_page_text(&db_path, &book.book.id, page.page_number, &page.text, &text).unwrap();
+        let mut book = database.create_book(&input).unwrap();
+        for page in &book.pages {
+            let text = format!("Page {} says 2 < 3 and x < y.", page.position);
+            database
+                .save_page_text(&book.book.id, &page.id, &page.text, &text)
+                .unwrap();
         }
-        let reopened = db::get_book(&db_path, &book.book.id).unwrap();
-        let path = save(&reopened, folder.path()).unwrap();
-        let json: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(json["title"], "Test story");
-        assert_eq!(json["pages"].as_array().unwrap().len(), 4);
-        assert_eq!(json["pages"][0]["text"], "Story page 1.");
-        assert_eq!(json["pages"][3]["text"], "Story page 4.");
+        book = database.get_book(&book.book.id).unwrap();
+        let expected_ids: Vec<String> = book.pages.iter().map(|p| p.id.clone()).collect();
+
+        let export_path = folder.path().join("starlight.json");
+        save_to_path(&book, &export_path).unwrap();
+        let loaded = load_from_path(&export_path).unwrap();
+
+        assert_eq!(loaded.format, FORMAT_ID);
+        assert_eq!(loaded.version, FORMAT_VERSION);
+        assert_eq!(loaded.id, book.book.id);
+        assert_eq!(loaded.title, "Starlight Boat");
+        assert_eq!(loaded.author, "Jordan");
+        assert_eq!(loaded.age_band, "4-7");
+        assert_eq!(loaded.trim, TRIM_SQUARE_8X8);
+        assert!(loaded.assets.is_empty());
+        assert_eq!(
+            loaded.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            expected_ids.iter().map(|s| s.as_str()).collect::<Vec<_>>()
+        );
+
+        database.delete_book(&book.book.id).unwrap();
+        let imported = database.import_publication(&loaded).unwrap();
+        assert_eq!(imported.book.id, loaded.id);
+        assert_eq!(imported.book.title, loaded.title);
+        assert_eq!(imported.book.author, loaded.author);
+        assert_eq!(imported.pages.len(), 4);
+        assert_eq!(imported.pages[0].id, expected_ids[0]);
+        assert_eq!(imported.pages[3].id, expected_ids[3]);
     }
 
     #[test]
-    fn rejects_unfinished_export_and_never_overwrites_an_existing_file() {
+    fn rejects_invalid_packages_and_non_empty_assets() {
         let folder = tempfile::tempdir().unwrap();
-        let db_path = db::db_path(folder.path());
-        let mut sample_book = sample(&db_path);
-        let input = NewBookInput {
-            title: "Not written yet".into(),
-            author: "Test Author".into(),
-            age_band: db::SAMPLE_AGE_BAND.into(),
-            page_count: 4,
-        };
-        let draft = db::create_book(&db_path, &input).unwrap();
-        assert!(save(&draft, folder.path()).unwrap_err().contains("unfinished"));
-        sample_book.pages[0].text = " \n\t\u{feff}".into();
-        assert!(encode(&sample_book).unwrap_err().contains("unfinished"));
-        sample_book.pages[0].text = "<img src=x onerror = value>".into();
-        assert!(encode(&sample_book).unwrap_err().contains("markup"));
-        sample_book.pages[0].text = "javascript \t: not story text".into();
-        assert!(encode(&sample_book).unwrap_err().contains("markup"));
-        sample_book.pages[0].text = "é".repeat(MAX_PACKAGE_BYTES / 2);
-        assert!(encode(&sample_book).unwrap_err().contains("256 KiB"));
-        sample_book.pages[0].text = "2 < 3".into();
-        assert!(encode(&sample_book).is_ok());
-        sample_book.pages[0].page_number = 2;
-        assert!(encode(&sample_book).unwrap_err().contains("consecutive"));
+        let database = Database::open(&db::db_path(folder.path())).unwrap();
+        let sample_meta = database.list_books().unwrap().remove(0);
+        let sample = database.get_book(&sample_meta.id).unwrap();
 
-        let old = folder.path().join("keep.json");
-        fs::write(&old, b"keep me").unwrap();
-        assert!(write_new(&old, b"replace").is_err());
-        assert_eq!(fs::read(old).unwrap().as_slice(), b"keep me");
+        let mut pub_data = from_book(&sample).unwrap();
+        pub_data.format = "other-format".into();
+        let bad = serde_json::to_vec(&pub_data).unwrap();
+        assert!(decode(&bad).unwrap_err().contains("not a Pagemaster"));
+
+        let mut pub_data = from_book(&sample).unwrap();
+        pub_data.version = 2;
+        assert!(decode(&serde_json::to_vec(&pub_data).unwrap()).is_err());
+
+        let mut pub_data = from_book(&sample).unwrap();
+        pub_data.assets.push(serde_json::json!({ "kind": "image" }));
+        assert!(
+            decode(&serde_json::to_vec(&pub_data).unwrap())
+                .unwrap_err()
+                .contains("empty assets")
+        );
+
+        let mut pub_data = from_book(&sample).unwrap();
+        pub_data.pages[1].id = pub_data.pages[0].id.clone();
+        assert!(
+            decode(&serde_json::to_vec(&pub_data).unwrap())
+                .unwrap_err()
+                .contains("duplicate")
+        );
+
+        let mut pub_data = from_book(&sample).unwrap();
+        pub_data.pages[0].text = "<script>nope</script>".into();
+        assert!(
+            decode(&serde_json::to_vec(&pub_data).unwrap())
+                .unwrap_err()
+                .contains("markup")
+        );
+
+        let mut draft_sample = sample.clone();
+        draft_sample.pages[2].text = "  ".into();
+        assert!(encode(&draft_sample).unwrap_err().contains("Page 3 is unfinished"));
+    }
+
+    #[test]
+    fn rejects_oversized_file_on_load() {
+        let folder = tempfile::tempdir().unwrap();
+        let huge_path = folder.path().join("huge.json");
+        fs::write(&huge_path, vec![b' '; MAX_PACKAGE_BYTES + 16]).unwrap();
+        assert!(load_from_path(&huge_path).unwrap_err().contains("4 MiB"));
     }
 }

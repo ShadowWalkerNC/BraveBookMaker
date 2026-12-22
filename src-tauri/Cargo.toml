@@ -1,10 +1,11 @@
 [package]
-name = "brave-book-maker"
+name = "pagemaster"
 version = "0.1.0"
 edition = "2021"
+license = "MIT OR Apache-2.0"
 
 [lib]
-name = "brave_book_maker_lib"
+name = "pagemaster_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -16,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
+tauri-plugin-dialog = "2"
 
 [dev-dependencies]
 tempfile = "3"

@@ -18,6 +18,7 @@
 
   let { onCreated, onCancel }: Props = $props();
 
+  let headingEl = $state<HTMLHeadingElement | null>(null);
   let title = $state("");
   let author = $state("");
   let age_band = $state<string>(AGE_BANDS[1]);
@@ -25,6 +26,10 @@
   let errors = $state<BookInputErrors>({});
   let submitError = $state<string | null>(null);
   let saving = $state(false);
+
+  $effect(() => {
+    headingEl?.focus();
+  });
 
   async function handleSubmit(event: SubmitEvent) {
     event.preventDefault();
@@ -49,7 +54,7 @@
 </script>
 
 <div class="toolbar">
-  <h2 tabindex="-1">New Book</h2>
+  <h2 tabindex="-1" bind:this={headingEl}>New Book</h2>
 </div>
 
 <form class="book-form" onsubmit={handleSubmit} novalidate>
@@ -140,7 +145,7 @@
       value={FIXED_TRIM_LABEL}
       aria-describedby="book-trim-hint"
     />
-    <p class="hint" id="book-trim-hint">PR1 ships one fixed square trim for every book.</p>
+    <p class="hint" id="book-trim-hint">Release 1 uses one fixed square trim for every book.</p>
   </div>
 
   <div class="form-actions">

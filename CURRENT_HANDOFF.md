@@ -1,48 +1,42 @@
-# CURRENT_HANDOFF.md — PR 1: Offline shelf
+# CURRENT_HANDOFF.md — Pagemaster Release 1
 
-Branch: `feat/offline-shelf` (master preserved, nothing merged).
-Gate: one reviewed PR per slice; never merge without Nate.
+Branch: `pagemaster/release1` (branched from PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, stacked on PR #1 `6ab1c29`; `main` untouched).
+Gate: one reviewed PR per slice; never merge without Nate. Nothing pushed or merged.
+License: Dual-licensed **`MIT OR Apache-2.0`** (`LICENSE-MIT`, `LICENSE-APACHE`).
 
-## Done
+## Post-Review Verification (Windows x64, 2026-12-21)
 
-Warm 2D shelf + fictional sample (`Bramble the Brave Bunny`, 8 pages) +
-reader (keyboard arrows, touch swipe, page status) + New Book (title,
-author, age band, page count, fixed Square 8x8 trim) + delete. Bundled
-SQLite at `%APPDATA%/com.bravebookmaker.app/brave-book-maker.db`.
-A11y: 18px body, 48px actions/inputs, visible focus, skip link, 200% zoom
-reflow, no GPU. Rust 1.99 stable MSVC, Tauri 2.13, Svelte 5, Vite 6.
+- Toolchain: Node `v24.21.0`, npm `11.19.0`, `rustc 1.99.0`, `cargo 1.99.0`.
+- Offline boundary policy check (matches `.github/workflows/ci.yml`):
+  - `src-tauri/capabilities/default.json`: `permissions` is `[]`.
+  - `src-tauri/tauri.conf.json`: strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`).
+  - `src-tauri/Cargo.toml`: zero forbidden network crates.
+- `npm test`: **19/19 pass** (4 test files: `a11y-css`, `api`, `publication`, `validation`).
+- `npm run check` (`svelte-check`): **0 errors, 0 warnings**.
+- `npm run build` (`vite build`): exit 0 (868ms).
+- `cargo test` (`src-tauri`): **11/11 pass** (0.10s), exit 0.
+- `cargo build --release` (`src-tauri`): exit 0 (54.08s), `src-tauri\target\release\pagemaster.exe` (`11,049,984` B, SHA-256 `66D05053DB375E069AB283BE1B645B57CC6F61B0A05974D4DCB0159E6A7B9662`).
+- Clean Windows release launch smoke (no debug patches, no pre-existing `%APPDATA%\com.pagemaster.studio`):
+  - `HasExited: False`, `Responding: True`, `MainWindowTitle: 'Pagemaster'`.
+  - Created `pagemaster.db` (`4,096` B), `pagemaster.db-shm` (`32,768` B), `pagemaster.db-wal` (`70,072` B).
+  - `CloseMainWindow()` exited cleanly (`Exited after close: True`).
+  - Throwaway `%APPDATA%\com.pagemaster.studio` removed after verification.
 
-## Exact evidence (Windows x64, this machine, 2026-12-14)
+## Review Fixes Applied (from `.archify/REVIEW_FINDINGS.md`)
 
-- `npm test`: 12/12 pass. `npm run check`: 0 errors, 0 warnings.
-- `npm run build`: dist bundle in 15.5s.
-- `cargo test` (src-tauri): 5/5 pass, exit 0 (seed-once, roundtrip,
-  validation, delete, reopen durability).
-- `cargo build`: exit 0, debug exe 14,296,064 B.
-- `cargo build --release`: exit 0, exe 10,077,696 B; launches, window up,
-  DB 24,576 B created, cleaned after. (First release exe built while a
-  temporary debug patch was applied, so it was rebuilt after the revert
-  and re-smoked; see below.)
-- UI-driven E2E on the real app (temporary debugger-port patch, reverted
-  after; no keystroke tools — antivirus blocks them): seed visible, New
-  Book clicked, title+author filled, submitted, reader showed
-  `Page 1 of 12`, relaunch shelf showed `Bramble the Brave Bunny |
-  Moon Boat`. App-data dir removed after; screenshots are page pixels
-  only, fictional data, in `$env:TEMP/bbm-pr1-evidence/` (01-shelf,
-  02-newbook, 03-reader, 04-reopened).
-- WebView2 runtimes present: 158.0.4370.61, 159.0.4402.55.
+- **High #1:** OS window close (`X` / `Alt+F4`) now intercepts `WindowEvent::CloseRequested` using `DirtyFlag` + `set_dirty_state`/`confirm_close` so unsaved Storyboard drafts are guarded.
+- **High #2:** `Storyboard.handleDeletePage` wrapped in `guardNavigation`.
+- **High #3:** `<main tabindex="-1">` + focus moved to view `<h2>` on mount (`Shelf`, `NewBookForm`, `Storyboard`, `FlatReader`).
+- **High #4:** Unsaved-draft alert focused and scrolled into view when triggered; `Esc` cancels the prompt cleanly.
+- **Medium #5:** Strict ID (`[A-Za-z0-9-_]`, max 128) and timestamp (max 64) checks in `publication::validate_metadata` + defensive call inside `db::import_publication`.
+- **Medium #6:** Raised `MAX_PACKAGE_BYTES` to `4 MiB` so valid `64 × 32 KiB` books export cleanly.
+- **Medium #7:** File dialogs set `.set_parent(&window)` and run inside `spawn_blocking`.
+- **Medium #8:** `.shelf-grid` collapses to `1fr` inside `@media (max-width: 40rem)`.
+- **Medium #9:** `viewMode` (`spine` / `list`) lifted to `App.svelte` so it persists across reading/editing.
+- **Medium #10:** Added `overflow-wrap: anywhere`, reduced-motion active spine outline, and `|dx| > |dy|` check on `FlatReader` swipe.
+- **Low #12:** `PRAGMA busy_timeout = 5000;` now runs before `PRAGMA journal_mode = WAL;`.
 
-## GitHub (authorized 3:14 PM ET: public repo for this project)
+## Still pending Nate's review
 
-- Auth verified: `ShadowWalkerNC` (Nathaniel Cowperthwaite), `repo` scope.
-- `ShadowWalkerNC/BraveBookMaker` did not exist; created PUBLIC; draft PR
-  `feat/offline-shelf` -> `main` opened; URLs/numbers recorded in the
-  final handoff message. No license selected, no merge, no release.
-
-## Still unverified / next
-
-- Nate review + merge of PR 1.
-- Next gated slice: storyboard (placeholder pages are real UI text
-  pointing at it). Then backup, Credential Manager enrollment, text help,
-  budget, character sheet/art, home PDF, signed pilot, KDP, public
-  reader, optional 3D.
+- Interactive 5-step offline demo on `src-tauri\target\release\pagemaster.exe` (network off).
+- Approve push/PR creation and eventual merge into `main` (and superseding draft PR #2).

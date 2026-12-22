@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, "pagemaster/*"]
+
+jobs:
+  windows-checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Offline boundary policy check
+        shell: pwsh
+        run: |
+          $cap = Get-Content src-tauri/capabilities/default.json -Raw | ConvertFrom-Json
+          if ($cap.permissions.Count -ne 0) {
+            throw "capabilities/default.json must keep permissions empty in release 1."
+          }
+          $conf = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          if (-not $conf.app.security.csp -or $conf.app.security.csp -notmatch "default-src 'self'") {
+            throw "tauri.conf.json must define a strict CSP with default-src 'self'."
+          }
+          $cargo = Get-Content src-tauri/Cargo.toml -Raw
+          foreach ($crate in @('reqwest','hyper','ureq','curl','surf','isahc','awc')) {
+            if ($cargo -match "(?m)^$crate\s*=") {
+              throw "Forbidden network crate found in Cargo.toml: $crate"
+            }
+          }
+          Write-Host "Offline boundary checks passed."
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend tests
+        run: npm test
+
+      - name: Svelte type check
+        run: npm run check
+
+      - name: Frontend build
+        run: npm run build
+
+      - name: Rust tests
+        working-directory: src-tauri
+        run: cargo test

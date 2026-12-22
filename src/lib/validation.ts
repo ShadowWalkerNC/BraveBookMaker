@@ -1,17 +1,45 @@
 import {
   AGE_BANDS,
+  AUTHOR_MAX_CHARS,
   PAGE_COUNT_MAX,
   PAGE_COUNT_MIN,
+  TITLE_MAX_CHARS,
   type NewBookInput,
 } from "./types";
 
 export type BookInputErrors = Partial<Record<"title" | "author" | "age_band" | "page_count", string>>;
 
+/** Reject HTML-like tags and javascript: URLs while allowing prose like "2 < 3" or "x < y". */
+export function containsMarkup(text: string): boolean {
+  const lower = text.toLowerCase();
+  if (/javascript[\s\ufeff]*:/i.test(lower)) {
+    return true;
+  }
+  return /<(\/?[a-z]|[!?])/.test(lower);
+}
+
 /** Pure validation shared by the form (and mirrored by the Rust backend). */
 export function validateBookInput(input: NewBookInput): BookInputErrors {
   const errors: BookInputErrors = {};
-  if (!input.title.trim()) errors.title = "Title is required.";
-  if (!input.author.trim()) errors.author = "Author is required.";
+  const title = input.title.trim();
+  const author = input.author.trim();
+
+  if (!title) {
+    errors.title = "Title is required.";
+  } else if ([...title].length > TITLE_MAX_CHARS) {
+    errors.title = `Title must be ${TITLE_MAX_CHARS} characters or fewer.`;
+  } else if (containsMarkup(title)) {
+    errors.title = "Title must be plain text, without HTML or executable links.";
+  }
+
+  if (!author) {
+    errors.author = "Author is required.";
+  } else if ([...author].length > AUTHOR_MAX_CHARS) {
+    errors.author = `Author must be ${AUTHOR_MAX_CHARS} characters or fewer.`;
+  } else if (containsMarkup(author)) {
+    errors.author = "Author must be plain text, without HTML or executable links.";
+  }
+
   if (!(AGE_BANDS as readonly string[]).includes(input.age_band)) {
     errors.age_band = `Age band must be one of ${AGE_BANDS.join(", ")}.`;
   }

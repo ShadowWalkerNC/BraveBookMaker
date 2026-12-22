@@ -1,68 +1,45 @@
-# Brave Book Maker
+# Pagemaster
 
-Local-first Windows picture-book studio (in development).
+**A local-first children's book studio for Windows x64.** Authors bring their own writing, organize and edit pages in a storyboard, export and import portable book files, and read offline through either an animated CSS/SVG spine shelf or an accessible flat reader.
 
-## For parents
+No account, no GPU required, no network calls, and no uploads.
 
-Your child's stories live on this device. No account, no uploads, works
-offline. This is an early developer preview (slice 1: offline shelf).
-There is **no signed installer or download yet** — running it today means
-building from source below.
+## Current status (`pagemaster/release1`)
 
-First run, once the app window opens:
+- **Desktop app:** Tauri 2 + WebView2, Svelte 5 + TypeScript + Vite, bundled `rusqlite` (SQLite with WAL, `busy_timeout`, foreign keys, startup-only migrations, transactional writes, and a seed-once sample book).
+- **Authoring:** Create a book (4–64 pages, fixed Square 8×8 trim, plain-text validation), edit page text, add pages, delete pages (confirm first, minimum 4), reorder pages up/down while keeping persistent page UUIDs, and guard unsaved drafts on navigation and window close.
+- **Portable book format v1:** Single UTF-8 JSON file containing `format`, `version`, book UUID, `title`, `author`, `age_band`, `trim`, timestamps, ordered `{ id, text }` pages, and an `assets` array (must be empty in release 1). Export and import use the native Save/Open dialog via Rust (`tauri-plugin-dialog`); the frontend has zero filesystem or network permissions.
+- **Dual reader:** One decoupled `FlatReader` component consumes a format-v1 book object, accessible from both the animated CSS/SVG **Spine shelf** (respects `prefers-reduced-motion`) and the **Accessible list** toggle. 18px body text, 48px targets, visible `:focus-visible`, skip link, keyboard navigation (`ArrowLeft`/`ArrowRight`/`Esc`), touch swipe, and 200% zoom reflow.
+- **Strict offline boundary:** `capabilities/default.json` grants `permissions: []`, `tauri.conf.json` enforces a strict CSP (`default-src 'self'`), and CI guards against added network crates.
 
-1. Open the sample book, `Bramble the Brave Bunny`, and flip pages.
-2. Choose `+ New Book`, enter a title, author, age band, and page count.
-3. Open your new book from the shelf, then close and reopen the app:
-   it is still there. That is the whole promise of slice 1.
+## Not in release 1 (deferred)
 
-No AI account or API key is needed in this slice. Printing and the
-storyboard editor arrive in later slices.
+- Three.js 3D WebGL shelf (Milestone 2, consuming the same format-v1 book object)
+- Script import, media/asset bundles (art & audio), and PDF export
+- Public library, publishing, free borrowing, paid downloads, revenue sharing, and Amazon/KDP print
+- Optional user-supplied API keys for art or narration (later milestone with Windows Credential Manager storage, explicit per-call consent, no automatic cloud transfers, and no child photos/likeness uploads)
 
-Install trouble: open an issue at
-<https://github.com/ShadowWalkerNC/BraveBookMaker/issues> with your
-Windows version plus the exact command you ran and its error text.
+Core authorship is human. No AI story, script, or curriculum writing or rewriting is included.
 
-## Build from source
-
-Tested 2026-12-14 on Windows 11 Home x64 (build 26300). Other machines
-are not verified yet.
-
-Prerequisites:
-
-- Rust stable MSVC toolchain (`rustc 1.99.0`) plus Visual Studio 2022
-  C++ Build Tools. Check: `rustc --version`.
-- Node.js (`v24.21.0`) with npm (`11.19.0`). Check: `node --version`.
-- WebView2 runtime (ships with Windows 11, kept updated by Windows
-  Update). No extra download was needed here.
-
-Commands (each one below was run and passed on the test machine):
+## Build and test from source (Windows x64)
 
 ```powershell
-npm install
+npm ci
 npm test
 npm run check
 npm run build
 cd src-tauri
 cargo test
-cargo build
-```
-
-Run the debug app (tested): from the repo root, start the frontend in one
-terminal with `npx vite --port 1420 --strictPort`, then launch
-`src-tauri\target\debug\brave-book-maker.exe`. The warm shelf opens with
-the sample book.
-
-Or run the release app (tested, no dev server needed):
-
-```powershell
 cargo build --release
 ```
 
-then launch `src-tauri\target\release\brave-book-maker.exe`. Books are
-stored in `%APPDATA%\com.bravebookmaker.app\`.
+Release binary: `src-tauri\target\release\pagemaster.exe`. Data is stored locally at `%APPDATA%\com.pagemaster.studio\pagemaster.db`.
 
-Not verified in slice 1: `npx tauri dev`, `npx tauri build` installer
-bundles, other Windows versions or architectures. Do not disable any
-security warning to run these builds; the signed installer is a later
-slice.
+## License
+
+Dual-licensed under either of:
+
+- **MIT License** ([LICENSE-MIT](LICENSE-MIT))
+- **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE))
+
+at your option.

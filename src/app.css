@@ -185,6 +185,7 @@ body {
 .book-card h3 {
   margin: 0;
   font-size: 1.2rem;
+  overflow-wrap: anywhere;
 }
 
 .book-card .byline {
@@ -252,6 +253,148 @@ body {
   line-height: 1.8;
   max-width: 38rem;
   margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+
+.page-text {
+  white-space: pre-wrap;
+}
+
+.page-empty {
+  color: var(--ink-soft);
+  font-style: italic;
+}
+
+.page-actions {
+  max-width: 38rem;
+  margin: 1.5rem auto 0;
+}
+
+.editor-field {
+  max-width: 38rem;
+  margin: 0 auto;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.editor-field label {
+  font-weight: 700;
+}
+
+.editor-field textarea {
+  font: inherit;
+  font-size: 1.1rem;
+  line-height: 1.6;
+  width: 100%;
+  min-height: 10rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  border: 2px solid var(--border);
+  background: #fff;
+  color: var(--ink);
+  resize: vertical;
+}
+
+.editor-field .hint {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+.status-note {
+  max-width: 38rem;
+  margin: 1rem auto 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+/* Storyboard: side-by-side list + editor, stacks cleanly under 40rem (200% zoom). */
+.storyboard-layout {
+  display: grid;
+  grid-template-columns: minmax(14rem, 19rem) 1fr;
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.storyboard-list {
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+
+.storyboard-list-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.75rem;
+}
+
+.storyboard-list-header h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.storyboard-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+
+.storyboard-item {
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  padding: 0.5rem;
+  display: grid;
+  gap: 0.4rem;
+}
+
+.storyboard-item.is-selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.storyboard-select {
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 0.15rem;
+}
+
+.storyboard-preview {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.storyboard-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.storyboard-editor {
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+}
+
+@media (max-width: 40rem) {
+  .shelf-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .storyboard-layout {
+    grid-template-columns: 1fr;
+  }
 }
 
 .reader-nav {
@@ -341,8 +484,127 @@ body {
   }
 }
 
+/* Shelf mode toggle & CSS/SVG animated spine shelf (no WebGL in release 1). */
+.view-toggle {
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.view-toggle .is-pressed {
+  background: var(--ink);
+  color: var(--cream);
+  border-color: var(--ink);
+}
+
+.spine-shelf-wrap {
+  margin-bottom: 1.5rem;
+}
+
+.spine-shelf {
+  list-style: none;
+  margin: 0;
+  padding: 1.5rem 1.25rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.6rem;
+  background: linear-gradient(180deg, var(--cream-deep), #e6d7be);
+  border: 2px solid var(--border);
+  border-bottom: none;
+  border-radius: var(--radius) var(--radius) 0 0;
+  min-height: 15rem;
+}
+
+.book-spine {
+  appearance: none;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: var(--spine-color, var(--accent));
+  color: #fffdf8;
+  min-width: 4.5rem;
+  max-width: 8rem;
+  min-height: 12rem;
+  padding: 0.9rem 0.6rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: center;
+  cursor: pointer;
+  font: inherit;
+  box-shadow: inset -6px 0 0 rgba(0, 0, 0, 0.14);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.book-spine:hover,
+.book-spine:focus-visible,
+.book-spine.is-active {
+  transform: translateY(-10px) rotate(-1deg);
+  box-shadow: inset -6px 0 0 rgba(0, 0, 0, 0.14), 0 8px 16px rgba(43, 33, 24, 0.22);
+}
+
+.spine-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.spine-author {
+  font-size: 0.78rem;
+  opacity: 0.92;
+  overflow-wrap: anywhere;
+}
+
+.shelf-ledge {
+  height: 16px;
+  background: linear-gradient(180deg, var(--shelf), var(--shelf-deep));
+  border-radius: 0 0 var(--radius) var(--radius);
+  box-shadow: 0 4px 10px rgba(43, 33, 24, 0.18);
+}
+
+.spine-details {
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.spine-details h3 {
+  margin: 0 0 0.25rem;
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.spine-details .byline {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.spine-details .card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;
+  }
+
+  .book-spine:hover,
+  .book-spine:focus-visible,
+  .book-spine.is-active {
+    transform: none !important;
+  }
+
+  .book-spine.is-active {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
   }
 }

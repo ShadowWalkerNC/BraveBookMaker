@@ -1,6 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { createBook, deleteBook, getBook, listBooks, savePageText } from "./api";
+import {
+  addPage,
+  confirmClose,
+  createBook,
+  deleteBook,
+  deletePage,
+  exportPublication,
+  getBook,
+  importPublication,
+  listBooks,
+  reorderPage,
+  savePageText,
+  setDirtyState,
+} from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -30,16 +43,56 @@ describe("api commands", () => {
     expect(mockedInvoke).toHaveBeenCalledWith("create_book", { input });
   });
 
-  it("savePageText passes the book, page, original text, and draft", async () => {
-    const result = { page_number: 2, text: "New text." };
+  it("savePageText passes the book, page ID, original text, and draft", async () => {
+    const result = { id: "page-uuid-2", position: 2, text: "New text." };
     mockedInvoke.mockResolvedValue(result);
-    await expect(savePageText("book-id", 2, "Old text.", "New text.")).resolves.toEqual(result);
+    await expect(
+      savePageText("book-id", "page-uuid-2", "Old text.", "New text."),
+    ).resolves.toEqual(result);
     expect(mockedInvoke).toHaveBeenCalledWith("save_page_text", {
       id: "book-id",
-      pageNumber: 2,
+      pageId: "page-uuid-2",
       originalText: "Old text.",
       text: "New text.",
     });
+  });
+
+  it("storyboard page commands pass expected args", async () => {
+    mockedInvoke.mockResolvedValue({ book: {}, pages: [] });
+    await addPage("book-id");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("add_page", { id: "book-id" });
+
+    await deletePage("book-id", "page-1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("delete_page", {
+      id: "book-id",
+      pageId: "page-1",
+    });
+
+    await reorderPage("book-id", "page-1", "down");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("reorder_page", {
+      id: "book-id",
+      pageId: "page-1",
+      direction: "down",
+    });
+  });
+
+  it("exportPublication and importPublication call native dialog commands", async () => {
+    mockedInvoke.mockResolvedValue("book.json");
+    await expect(exportPublication("abc")).resolves.toBe("book.json");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("export_publication", { id: "abc" });
+
+    mockedInvoke.mockResolvedValue(null);
+    await expect(importPublication()).resolves.toBeNull();
+    expect(mockedInvoke).toHaveBeenLastCalledWith("import_publication");
+  });
+
+  it("setDirtyState and confirmClose call window close guard commands", async () => {
+    mockedInvoke.mockResolvedValue(undefined);
+    await setDirtyState(true);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("set_dirty_state", { isDirty: true });
+
+    await confirmClose();
+    expect(mockedInvoke).toHaveBeenLastCalledWith("confirm_close");
   });
 
   it("deleteBook passes the id through", async () => {
