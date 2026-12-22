@@ -23,4 +23,5 @@ tauri-plugin-dialog = "2"
 tempfile = "3"
 
 [features]
-default = []
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
