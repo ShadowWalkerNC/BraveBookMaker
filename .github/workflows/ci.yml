@@ -29,11 +29,10 @@ jobs:
           if (-not $conf.app.security.csp -or $conf.app.security.csp -notmatch "default-src 'self'") {
             throw "tauri.conf.json must define a strict CSP with default-src 'self'."
           }
-          $cargo = Get-Content src-tauri/Cargo.toml -Raw
-          foreach ($crate in @('reqwest','hyper','ureq','curl','surf','isahc','awc')) {
-            if ($cargo -match "(?m)^$crate\s*=") {
-              throw "Forbidden network crate found in Cargo.toml: $crate"
-            }
+          $tree = cargo tree --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -e normal --prefix none
+          $hits = $tree | Select-String -Pattern '^(reqwest|hyper|ureq|curl|surf|isahc|awc)\s+v'
+          if ($hits) {
+            throw "Forbidden network crate(s) in Windows dependency tree:`n$($hits -join "`n")"
           }
           Write-Host "Offline boundary checks passed."
 
