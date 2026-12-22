@@ -1,5 +1,6 @@
 <script lang="ts">
   import { createBook } from "../api";
+  import { toastError, toastSuccess } from "../toast.svelte";
   import {
     AGE_BANDS,
     FIXED_TRIM_LABEL,
@@ -40,13 +41,20 @@
       page_count,
     };
     errors = validateBookInput(input);
-    if (Object.keys(errors).length > 0) return;
+    if (Object.keys(errors).length > 0) {
+      toastError("Please fix the highlighted fields before creating your book.");
+      return;
+    }
     saving = true;
     submitError = null;
     try {
-      onCreated(await createBook(input));
+      const created = await createBook(input);
+      toastSuccess(`Created “${created.book.title}”.`);
+      onCreated(created);
     } catch (e: unknown) {
-      submitError = e instanceof Error ? e.message : String(e);
+      const msg = e instanceof Error ? e.message : String(e);
+      submitError = msg;
+      toastError(`Could not create book: ${msg}`);
     } finally {
       saving = false;
     }
@@ -54,7 +62,8 @@
 </script>
 
 <div class="toolbar">
-  <h2 tabindex="-1" bind:this={headingEl}>New Book</h2>
+  <h2 tabindex="-1" bind:this={headingEl}>Create New Book</h2>
+  <button type="button" class="btn btn-secondary" onclick={onCancel}>&larr; Library</button>
 </div>
 
 <form class="book-form" onsubmit={handleSubmit} novalidate>
@@ -72,11 +81,14 @@
       type="text"
       autocomplete="off"
       bind:value={title}
+      oninput={() => {
+        if (errors.title) errors = { ...errors, title: undefined };
+      }}
       aria-invalid={errors.title ? "true" : undefined}
       aria-describedby={errors.title ? "book-title-error" : undefined}
     />
     {#if errors.title}
-      <p class="error" id="book-title-error">{errors.title}</p>
+      <p class="error" id="book-title-error" role="alert">{errors.title}</p>
     {/if}
   </div>
 
@@ -88,11 +100,14 @@
       type="text"
       autocomplete="off"
       bind:value={author}
+      oninput={() => {
+        if (errors.author) errors = { ...errors, author: undefined };
+      }}
       aria-invalid={errors.author ? "true" : undefined}
       aria-describedby={errors.author ? "book-author-error" : undefined}
     />
     {#if errors.author}
-      <p class="error" id="book-author-error">{errors.author}</p>
+      <p class="error" id="book-author-error" role="alert">{errors.author}</p>
     {/if}
   </div>
 
@@ -110,7 +125,7 @@
       {/each}
     </select>
     {#if errors.age_band}
-      <p class="error" id="book-age-error">{errors.age_band}</p>
+      <p class="error" id="book-age-error" role="alert">{errors.age_band}</p>
     {/if}
   </div>
 
@@ -124,14 +139,17 @@
       max={PAGE_COUNT_MAX}
       step="1"
       bind:value={page_count}
+      oninput={() => {
+        if (errors.page_count) errors = { ...errors, page_count: undefined };
+      }}
       aria-invalid={errors.page_count ? "true" : undefined}
       aria-describedby={errors.page_count ? "book-pages-error" : "book-pages-hint"}
     />
     <p class="hint" id="book-pages-hint">
-      Between {PAGE_COUNT_MIN} and {PAGE_COUNT_MAX} pages.
+      Between {PAGE_COUNT_MIN} and {PAGE_COUNT_MAX} pages. You can add or remove pages later.
     </p>
     {#if errors.page_count}
-      <p class="error" id="book-pages-error">{errors.page_count}</p>
+      <p class="error" id="book-pages-error" role="alert">{errors.page_count}</p>
     {/if}
   </div>
 
@@ -145,12 +163,12 @@
       value={FIXED_TRIM_LABEL}
       aria-describedby="book-trim-hint"
     />
-    <p class="hint" id="book-trim-hint">Release 1 uses one fixed square trim for every book.</p>
+    <p class="hint" id="book-trim-hint">Square 8&times;8 in (ready for PDF and EPUB export).</p>
   </div>
 
   <div class="form-actions">
     <button type="submit" class="btn btn-primary" disabled={saving}>
-      {saving ? "Saving…" : "Create Book"}
+      {saving ? "Creating…" : "Create Book"}
     </button>
     <button type="button" class="btn btn-secondary" onclick={onCancel} disabled={saving}>
       Cancel

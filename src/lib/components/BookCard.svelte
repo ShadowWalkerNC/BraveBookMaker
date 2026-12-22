@@ -3,64 +3,116 @@
 
   interface Props {
     book: Book;
+    coverUri?: string | null;
     trimLabel: string;
     deleting: boolean;
+    exporting: boolean;
     onOpen: () => void;
     onEdit: () => void;
+    onExportPdf: () => void;
+    onExportEpub: () => void;
     onDelete: () => void;
   }
 
-  let { book, trimLabel, deleting, onOpen, onEdit, onDelete }: Props = $props();
+  let {
+    book,
+    coverUri = null,
+    trimLabel,
+    deleting,
+    exporting,
+    onOpen,
+    onEdit,
+    onExportPdf,
+    onExportEpub,
+    onDelete,
+  }: Props = $props();
   let confirmingDelete = $state(false);
 
-  function requestDelete() {
-    confirmingDelete = true;
-  }
-
-  function cancelDelete() {
-    confirmingDelete = false;
-  }
-
-  function confirmDelete() {
-    confirmingDelete = false;
-    onDelete();
-  }
+  let percent = $derived(
+    book.page_count > 0
+      ? Math.round((book.written_pages / book.page_count) * 100)
+      : 0,
+  );
 </script>
 
 <article class="book-card" aria-labelledby={`book-${book.id}`}>
-  <h3 id={`book-${book.id}`}>{book.title}</h3>
+  <div
+    class="book-card-cover"
+    style={`--cover-color: ${book.cover_color || "#8c3f1d"}`}
+  >
+    {#if coverUri}
+      <img src={coverUri} alt={book.cover_alt || `${book.title} cover`} />
+    {:else}
+      <div class="cover-cloth-card" aria-hidden="true">
+        <span class="cover-cloth-card-band"></span>
+        <span class="cover-cloth-card-title">{book.title}</span>
+        <span class="cover-cloth-card-author">by {book.author}</span>
+      </div>
+    {/if}
+  </div>
+  <div class="spine-title-row">
+    <h3 id={`book-${book.id}`}>{book.title}</h3>
+    {#if book.is_sample}
+      <span class="badge">Sample</span>
+    {:else if percent === 100}
+      <span class="badge badge-done">Complete</span>
+    {/if}
+  </div>
   <p class="byline">by {book.author}</p>
   <ul class="book-meta">
-    {#if book.is_sample}
-      <li>Sample (read-only)</li>
-    {/if}
     <li>Ages {book.age_band}</li>
     <li>{book.page_count} pages</li>
     <li>{trimLabel}</li>
   </ul>
+  <div class="book-progress-row">
+    <div
+      class="progress-track"
+      role="progressbar"
+      aria-valuenow={book.written_pages}
+      aria-valuemin={0}
+      aria-valuemax={book.page_count}
+      aria-label="Pages written"
+    >
+      <div class="progress-fill" class:is-complete={percent === 100} style={`width: ${percent}%`}></div>
+    </div>
+    <span class="progress-label">{book.written_pages}/{book.page_count}</span>
+  </div>
   <div class="card-actions">
-    <button type="button" class="btn btn-primary" onclick={onOpen} disabled={deleting}>
-      Open
-    </button>
     {#if !book.is_sample}
-      <button type="button" class="btn btn-secondary" onclick={onEdit} disabled={deleting}>
-        Edit
+      <button type="button" class="btn btn-primary" onclick={onEdit} disabled={deleting}>
+        Builder
+      </button>
+      <button type="button" class="btn btn-secondary" onclick={onOpen} disabled={deleting}>
+        Read
+      </button>
+    {:else}
+      <button type="button" class="btn btn-primary" onclick={onOpen} disabled={deleting}>
+        Read
       </button>
     {/if}
+    <button type="button" class="btn btn-secondary" onclick={onExportPdf} disabled={exporting || deleting}>
+      PDF
+    </button>
+    <button type="button" class="btn btn-secondary" onclick={onExportEpub} disabled={exporting || deleting}>
+      EPUB
+    </button>
     {#if confirmingDelete}
       <button
         type="button"
         class="btn btn-danger"
-        onclick={confirmDelete}
+        onclick={() => {
+          confirmingDelete = false;
+          onDelete();
+        }}
         disabled={deleting}
         aria-label={`Confirm delete ${book.title}`}
       >
-        Confirm delete
+        Confirm
       </button>
       <button
         type="button"
         class="btn btn-secondary"
-        onclick={cancelDelete}
+        onclick={() => (confirmingDelete = false)}
         disabled={deleting}
       >
         Cancel
@@ -69,11 +121,11 @@
       <button
         type="button"
         class="btn btn-danger"
-        onclick={requestDelete}
+        onclick={() => (confirmingDelete = true)}
         disabled={deleting}
         aria-label={`Delete ${book.title}`}
       >
-        {deleting ? "Deleting…" : "Delete"}
+        {deleting ? "…" : "Delete"}
       </button>
     {/if}
   </div>

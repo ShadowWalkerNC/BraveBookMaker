@@ -1,9 +1,13 @@
+mod backup;
 mod db;
+mod export_epub;
+mod export_pdf;
 mod models;
 mod publication;
+mod richtext;
 
 use db::{Database, db_path};
-use models::{Book, BookWithPages, NewBookInput, Page};
+use models::{Book, BookWithPages, NewBookInput, Page, SavePageInput, UpdateBookInput};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -84,15 +88,109 @@ async fn delete_book(state: State<'_, Database>, id: String) -> Result<(), Strin
 }
 
 #[tauri::command]
-async fn save_page_text(
+async fn update_book(state: State<'_, Database>, input: UpdateBookInput) -> Result<Book, String> {
+    let db = state.inner().clone();
+    run_blocking(move || db.update_book(&input)).await
+}
+
+#[tauri::command]
+async fn pick_cover_image(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: State<'_, Database>,
+    id: String,
+) -> Result<Option<Book>, String> {
+    let selected = run_blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose Book Cover Image")
+            .add_filter("Images (PNG, JPG, WebP)", &["png", "jpg", "jpeg", "webp"])
+            .blocking_pick_file())
+    })
+    .await?;
+
+    let Some(file_path) = selected else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Could not open the selected image location: {e}"))?;
+    let db = state.inner().clone();
+    let updated = run_blocking(move || db.set_cover_image(&id, &path)).await?;
+    Ok(Some(updated))
+}
+
+#[tauri::command]
+async fn remove_cover_image(state: State<'_, Database>, id: String) -> Result<Book, String> {
+    let db = state.inner().clone();
+    run_blocking(move || db.remove_cover_image(&id)).await
+}
+
+#[tauri::command]
+async fn read_cover_image(
+    state: State<'_, Database>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let db = state.inner().clone();
+    run_blocking(move || db.read_cover_image_data_uri(&id)).await
+}
+
+#[tauri::command]
+async fn save_page(state: State<'_, Database>, input: SavePageInput) -> Result<Page, String> {
+    let db = state.inner().clone();
+    run_blocking(move || db.save_page(&input)).await
+}
+
+#[tauri::command]
+async fn pick_page_image(
+    app: tauri::AppHandle,
+    window: tauri::Window,
     state: State<'_, Database>,
     id: String,
     page_id: String,
-    original_text: String,
-    text: String,
+) -> Result<Option<Page>, String> {
+    let selected = run_blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose Page Illustration")
+            .add_filter("Images (PNG, JPG, WebP)", &["png", "jpg", "jpeg", "webp"])
+            .blocking_pick_file())
+    })
+    .await?;
+
+    let Some(file_path) = selected else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Could not open the selected image location: {e}"))?;
+    let db = state.inner().clone();
+    let updated = run_blocking(move || db.set_page_image(&id, &page_id, &path)).await?;
+    Ok(Some(updated))
+}
+
+#[tauri::command]
+async fn remove_page_image(
+    state: State<'_, Database>,
+    id: String,
+    page_id: String,
 ) -> Result<Page, String> {
     let db = state.inner().clone();
-    run_blocking(move || db.save_page_text(&id, &page_id, &original_text, &text)).await
+    run_blocking(move || db.remove_page_image(&id, &page_id)).await
+}
+
+#[tauri::command]
+async fn read_page_image(
+    state: State<'_, Database>,
+    id: String,
+    page_id: String,
+) -> Result<Option<String>, String> {
+    let db = state.inner().clone();
+    run_blocking(move || db.read_page_image_data_uri(&id, &page_id)).await
 }
 
 #[tauri::command]
@@ -132,7 +230,6 @@ async fn export_publication(
     let db = state.inner().clone();
     let book = run_blocking(move || {
         let book = db.get_book(&id)?;
-        // Validate before opening the Save dialog so unfinished books fail immediately.
         let _ = publication::from_book(&book)?;
         Ok(book)
     })
@@ -144,9 +241,9 @@ async fn export_publication(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Export Pagemaster Book")
+            .set_title("Export Pagemaster Backup (JSON)")
             .set_file_name(&default_name)
-            .add_filter("Pagemaster Book (JSON)", &["json"])
+            .add_filter("Pagemaster Backup (JSON)", &["json"])
             .blocking_save_file())
     })
     .await?;
@@ -167,6 +264,94 @@ async fn export_publication(
 }
 
 #[tauri::command]
+async fn export_epub(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: State<'_, Database>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let db = state.inner().clone();
+    let book = run_blocking(move || {
+        let book = db.get_book(&id)?;
+        let _ = publication::from_book(&book)?;
+        Ok(book)
+    })
+    .await?;
+
+    let default_name = format!("{}.epub", sanitize_filename(&book.book.title));
+    let selected = run_blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Export EPUB eBook")
+            .set_file_name(&default_name)
+            .add_filter("EPUB eBook", &["epub"])
+            .blocking_save_file())
+    })
+    .await?;
+
+    let Some(file_path) = selected else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Could not use the selected file location: {e}"))?;
+    let display = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("book.epub")
+        .to_string();
+    let db_for_export = state.inner().clone();
+    run_blocking(move || export_epub::save_epub_to_path(&db_for_export, &book, &path)).await?;
+    Ok(Some(display))
+}
+
+#[tauri::command]
+async fn export_pdf(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: State<'_, Database>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let db = state.inner().clone();
+    let book = run_blocking(move || {
+        let book = db.get_book(&id)?;
+        let _ = publication::from_book(&book)?;
+        Ok(book)
+    })
+    .await?;
+
+    let default_name = format!("{}.pdf", sanitize_filename(&book.book.title));
+    let selected = run_blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Export PDF Book (8x8 in)")
+            .set_file_name(&default_name)
+            .add_filter("PDF Document", &["pdf"])
+            .blocking_save_file())
+    })
+    .await?;
+
+    let Some(file_path) = selected else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Could not use the selected file location: {e}"))?;
+    let display = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("book.pdf")
+        .to_string();
+    let db_for_export = state.inner().clone();
+    run_blocking(move || export_pdf::save_pdf_to_path(&db_for_export, &book, &path)).await?;
+    Ok(Some(display))
+}
+
+#[tauri::command]
 async fn import_publication(
     app: tauri::AppHandle,
     window: tauri::Window,
@@ -177,8 +362,8 @@ async fn import_publication(
             .dialog()
             .file()
             .set_parent(&window)
-            .set_title("Import Pagemaster Book")
-            .add_filter("Pagemaster Book (JSON)", &["json"])
+            .set_title("Import Pagemaster Backup")
+            .add_filter("Pagemaster Backup (JSON)", &["json"])
             .blocking_pick_file())
     })
     .await?;
@@ -195,6 +380,81 @@ async fn import_publication(
         db.import_publication(&pub_data)
     })
     .await?;
+    Ok(Some(imported))
+}
+
+#[tauri::command]
+async fn export_backup(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: State<'_, Database>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let db = state.inner().clone();
+    let book = run_blocking(move || {
+        let book = db.get_book(&id)?;
+        let _ = publication::from_book(&book)?;
+        Ok(book)
+    })
+    .await?;
+
+    let default_name = format!("{}.pagemaster", sanitize_filename(&book.book.title));
+    let selected = run_blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Export Pagemaster Backup")
+            .set_file_name(&default_name)
+            .add_filter("Pagemaster Backup (.pagemaster)", &["pagemaster"])
+            .blocking_save_file())
+    })
+    .await?;
+
+    let Some(file_path) = selected else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Could not use the selected file location: {e}"))?;
+    let display = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("book.pagemaster")
+        .to_string();
+    let db_for_export = state.inner().clone();
+    run_blocking(move || backup::save_backup_to_path(&db_for_export, &book, &path)).await?;
+    Ok(Some(display))
+}
+
+#[tauri::command]
+async fn import_backup(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: State<'_, Database>,
+) -> Result<Option<BookWithPages>, String> {
+    let selected = run_blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Import Pagemaster Backup")
+            .add_filter(
+                "Pagemaster Backups (.pagemaster, .json)",
+                &["pagemaster", "json"],
+            )
+            .blocking_pick_file())
+    })
+    .await?;
+
+    let Some(file_path) = selected else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Could not open the selected file location: {e}"))?;
+    let db = state.inner().clone();
+    let imported = run_blocking(move || backup::import_backup_from_path(&db, &path)).await?;
     Ok(Some(imported))
 }
 
@@ -229,12 +489,23 @@ pub fn run() {
             get_book,
             create_book,
             delete_book,
-            save_page_text,
+            update_book,
+            pick_cover_image,
+            remove_cover_image,
+            read_cover_image,
+            save_page,
+            pick_page_image,
+            remove_page_image,
+            read_page_image,
             add_page,
             delete_page,
             reorder_page,
             export_publication,
-            import_publication
+            export_epub,
+            export_pdf,
+            import_publication,
+            export_backup,
+            import_backup
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pagemaster");

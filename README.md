@@ -1,25 +1,33 @@
 # Pagemaster
 
-**A local-first children's book studio for Windows x64.** Authors bring their own writing, organize and edit pages in a storyboard, export and import portable book files, and read offline through either an animated CSS/SVG spine shelf or an accessible flat reader.
+**A local-first children's picture-book studio for Windows x64 (Version 1.0).** Authors bring their own human-written stories and illustrations, compose spreads in a live WYSIWYG storyboard, customize cloth-bound or illustrated covers, export print-ready PDFs, EPUB 3 eBooks, and lossless `.pagemaster` backups, and read offline through either an animated CSS/SVG spine shelf or an accessible layout-aware reader.
 
-No account, no GPU required, no network calls, and no uploads.
+No account, no GPU required, no network calls, and no cloud uploads.
 
-## Current status (`pagemaster/release1`)
+## Features (`pagemaster/release1`)
 
-- **Desktop app:** Tauri 2 + WebView2, Svelte 5 + TypeScript + Vite, bundled `rusqlite` (SQLite with WAL, `busy_timeout`, foreign keys, startup-only migrations, transactional writes, and a seed-once sample book).
-- **Authoring:** Create a book (4–64 pages, fixed Square 8×8 trim, plain-text validation), edit page text, add pages, delete pages (confirm first, minimum 4), reorder pages up/down while keeping persistent page UUIDs, and guard unsaved drafts on navigation and window close.
-- **Portable book format v1:** Single UTF-8 JSON file containing `format`, `version`, book UUID, `title`, `author`, `age_band`, `trim`, timestamps, ordered `{ id, text }` pages, and an `assets` array (must be empty in release 1). Export and import use the native Save/Open dialog via Rust (`tauri-plugin-dialog`); the frontend has zero filesystem or network permissions.
-- **Dual reader:** One decoupled `FlatReader` component consumes a format-v1 book object, accessible from both the animated CSS/SVG **Spine shelf** (respects `prefers-reduced-motion`) and the **Accessible list** toggle. 18px body text, 48px targets, visible `:focus-visible`, skip link, keyboard navigation (`ArrowLeft`/`ArrowRight`/`Esc`), touch swipe, and 200% zoom reflow.
-- **Strict offline boundary:** `capabilities/default.json` grants `permissions: []`, `tauri.conf.json` enforces a strict CSP (`default-src 'self'`), and CI guards against added network crates.
+- **Local-first desktop app:** Tauri 2 + WebView2, Svelte 5 + TypeScript + Vite, bundled `rusqlite` (SQLite with WAL, `busy_timeout`, foreign keys, safe in-place schema migration `PRAGMA user_version = 1`, local asset storage, and a seed-once read-only sample book).
+- **Human-authored WYSIWYG Storyboard:**
+  - Create books (4–64 pages, fixed Square `8×8` trim) and customize **Cover & Book Settings** (Title, Author, Age Band, 6 cloth cover colors, PNG/JPG/WebP cover image, and cover alt text).
+  - Live `contenteditable` **WYSIWYG editor** (`# Heading`, `**bold**`, `*italic*`, alignment, and font size `sm`/`md`/`lg`) built via safe DOM nodes (zero `{@html}`, plain-text paste, zero raw markdown tokens shown while editing).
+  - Choose from **4 per-page layouts** (`Art Top`, `Side-by-Side`, `Full-Bleed`, `Text Only`) updating the live spread immediately.
+  - Attach magic-byte validated PNG/JPG/WebP page illustrations (`<= 10 MiB` each) with alt text, add/delete/reorder pages while preserving persistent page UUIDs, and guard unsaved drafts on navigation and OS window close.
+- **Portable `.pagemaster` Backup, PDF & EPUB 3 Export:**
+  - **Lossless `.pagemaster` v2 ZIP backup:** Bundles `manifest.json` (book metadata, cover settings, ordered pages, layouts, formatting) plus `assets/cover.<ext>` and `assets/<page_uuid>.<ext>`. Import auto-detects `.pagemaster` ZIPs and legacy v1 `.json` publications, validates magic-byte PNG/JPG/WebP images, rejects duplicate entries/traversal/zip-bombs (`100 MiB` cumulative cap), and remaps colliding IDs cleanly.
+  - **PDF (`8×8 in` / `576×576 pt`):** Real PDF 1.4 export with `flate2`-compressed cover and page illustrations, cloth cover accent, and all 4 page layouts.
+  - **EPUB 3:** Valid EPUB 3 package with `OEBPS/cover.xhtml`, `properties="cover-image"`, layout-aware XHTML/CSS (`layout-*`), and `text-only` illustration suppression.
+- **Cover Showcase & Layout-Aware Reader:**
+  - **Spine shelf** and **Accessible list** cards show cover thumbnails or cloth-bound covers (`cover_color`) alongside completion progress bars.
+  - **`FlatReader`** opens on **Cover Page (Page 0)** and renders every story spread with its saved layout, formatting, and illustration (`ArrowLeft`/`ArrowRight`/`Esc`, touch swipe).
+- **Accessibility contract:** `18px` body text, `48px` primary actions and inputs, visible `:focus-visible` outlines, skip link, keyboard operability, `200%` zoom reflow under `40rem`, and `prefers-reduced-motion` support.
+- **Strict offline boundary & human authorship:** `src-tauri/capabilities/default.json` grants `permissions: []`, `src-tauri/tauri.conf.json` enforces strict CSP (`default-src 'self'`), CI/cargo checks enforce zero network crates, and zero AI story, script, or curriculum writing is included.
 
-## Not in release 1 (deferred)
+## Deferred (Future Milestones)
 
-- Three.js 3D WebGL shelf (Milestone 2, consuming the same format-v1 book object)
-- Script import, media/asset bundles (art & audio), and PDF export
+- Three.js 3D WebGL shelf (Milestone 2, consuming the same publication data)
+- Script import and audio narration
 - Public library, publishing, free borrowing, paid downloads, revenue sharing, and Amazon/KDP print
-- Optional user-supplied API keys for art or narration (later milestone with Windows Credential Manager storage, explicit per-call consent, no automatic cloud transfers, and no child photos/likeness uploads)
-
-Core authorship is human. No AI story, script, or curriculum writing or rewriting is included.
+- Optional user-supplied API keys for art or narration only (later milestone with Windows Credential Manager storage, explicit per-call consent, no automatic cloud transfers, and no child photos/likeness uploads)
 
 ## Build and test from source (Windows x64)
 
@@ -33,7 +41,7 @@ cargo test
 cargo build --release
 ```
 
-Release binary: `src-tauri\target\release\pagemaster.exe`. Data is stored locally at `%APPDATA%\com.pagemaster.studio\pagemaster.db`.
+Release binary: `src-tauri\target\release\pagemaster.exe`. Data and local book assets are stored at `%APPDATA%\com.pagemaster.studio\pagemaster.db`.
 
 ## License
 

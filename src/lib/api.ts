@@ -1,5 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Book, BookWithPages, NewBookInput, Page } from "./types";
+import type {
+  Book,
+  BookWithPages,
+  NewBookInput,
+  Page,
+  SavePageInput,
+  UpdateBookInput,
+} from "./types";
 
 /** All persistence is local: these commands hit the bundled SQLite database. */
 export async function listBooks(): Promise<Book[]> {
@@ -14,17 +21,40 @@ export async function createBook(input: NewBookInput): Promise<BookWithPages> {
   return invoke<BookWithPages>("create_book", { input });
 }
 
+export async function updateBook(input: UpdateBookInput): Promise<Book> {
+  return invoke<Book>("update_book", { input });
+}
+
 export async function deleteBook(id: string): Promise<void> {
   return invoke<void>("delete_book", { id });
 }
 
-export async function savePageText(
-  id: string,
-  pageId: string,
-  originalText: string,
-  text: string,
-): Promise<Page> {
-  return invoke<Page>("save_page_text", { id, pageId, originalText, text });
+export async function pickCoverImage(id: string): Promise<Book | null> {
+  return invoke<Book | null>("pick_cover_image", { id });
+}
+
+export async function removeCoverImage(id: string): Promise<Book> {
+  return invoke<Book>("remove_cover_image", { id });
+}
+
+export async function readCoverImage(id: string): Promise<string | null> {
+  return invoke<string | null>("read_cover_image", { id });
+}
+
+export async function savePage(input: SavePageInput): Promise<Page> {
+  return invoke<Page>("save_page", { input });
+}
+
+export async function pickPageImage(id: string, pageId: string): Promise<Page | null> {
+  return invoke<Page | null>("pick_page_image", { id, pageId });
+}
+
+export async function removePageImage(id: string, pageId: string): Promise<Page> {
+  return invoke<Page>("remove_page_image", { id, pageId });
+}
+
+export async function readPageImage(id: string, pageId: string): Promise<string | null> {
+  return invoke<string | null>("read_page_image", { id, pageId });
 }
 
 export async function addPage(id: string): Promise<BookWithPages> {
@@ -48,9 +78,29 @@ export async function exportPublication(id: string): Promise<string | null> {
   return invoke<string | null>("export_publication", { id });
 }
 
+/** Export a lossless .pagemaster ZIP archive via native Save dialog. */
+export async function exportBackup(id: string): Promise<string | null> {
+  return invoke<string | null>("export_backup", { id });
+}
+
+/** Export a real EPUB 3 eBook via native Save dialog. */
+export async function exportEpub(id: string): Promise<string | null> {
+  return invoke<string | null>("export_epub", { id });
+}
+
+/** Export a real 8x8 in PDF book via native Save dialog. */
+export async function exportPdf(id: string): Promise<string | null> {
+  return invoke<string | null>("export_pdf", { id });
+}
+
 /** Opens a native Open dialog in Rust; returns the imported book or null if cancelled. */
 export async function importPublication(): Promise<BookWithPages | null> {
   return invoke<BookWithPages | null>("import_publication");
+}
+
+/** Opens a native Open dialog for .pagemaster ZIP or legacy .json backups. */
+export async function importBackup(): Promise<BookWithPages | null> {
+  return invoke<BookWithPages | null>("import_backup");
 }
 
 /** Notify Rust whether unsaved Storyboard edits exist so OS window close can confirm. */

@@ -5,8 +5,9 @@
 //! (reserved for a future media-bundle milestone).
 
 use crate::models::{
-    AGE_BANDS, AUTHOR_MAX_CHARS, BookWithPages, PAGE_COUNT_MAX, PAGE_COUNT_MIN, TITLE_MAX_CHARS,
-    TRIM_SQUARE_8X8,
+    AGE_BANDS, AUTHOR_MAX_CHARS, BookWithPages, DEFAULT_COVER_COLOR, PAGE_COUNT_MAX,
+    PAGE_COUNT_MIN, TITLE_MAX_CHARS, TRIM_SQUARE_8X8, validate_cover_alt, validate_cover_color,
+    validate_formatting, validate_layout,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -21,14 +22,18 @@ pub(crate) const FORMAT_VERSION: u8 = 1;
 pub(crate) const MAX_PACKAGE_BYTES: usize = 4 * 1024 * 1024;
 pub(crate) const MAX_PAGE_TEXT_BYTES: usize = 32 * 1024;
 const MAX_ID_LEN: usize = 128;
-const MAX_TIMESTAMP_LEN: usize = 64;
+pub(crate) const MAX_TIMESTAMP_LEN: usize = 64;
 
-fn valid_identifier(id: &str) -> bool {
+pub(crate) fn valid_identifier(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_ID_LEN
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn default_cover_color() -> String {
+    DEFAULT_COVER_COLOR.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -40,16 +45,40 @@ pub(crate) struct Publication {
     pub author: String,
     pub age_band: String,
     pub trim: String,
+    #[serde(default = "default_cover_color")]
+    pub cover_color: String,
+    #[serde(default)]
+    pub cover_alt: String,
     pub created_at: String,
     pub updated_at: String,
     pub pages: Vec<PublicationPage>,
     pub assets: Vec<serde_json::Value>,
 }
 
+fn default_text_align() -> String {
+    "left".to_string()
+}
+
+fn default_font_size() -> String {
+    "md".to_string()
+}
+
+fn default_layout() -> String {
+    "art-top".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct PublicationPage {
     pub id: String,
     pub text: String,
+    #[serde(default = "default_text_align")]
+    pub text_align: String,
+    #[serde(default = "default_font_size")]
+    pub font_size: String,
+    #[serde(default = "default_layout")]
+    pub layout: String,
+    #[serde(default)]
+    pub image_alt: String,
 }
 
 pub(crate) fn blank(text: &str) -> bool {
@@ -111,6 +140,8 @@ pub(crate) fn validate_metadata(pub_data: &Publication) -> Result<(), String> {
     if pub_data.trim != TRIM_SQUARE_8X8 {
         return Err(format!("Unsupported trim size: {}.", pub_data.trim));
     }
+    validate_cover_color(&pub_data.cover_color)?;
+    validate_cover_alt(&pub_data.cover_alt)?;
     if !pub_data.assets.is_empty() {
         return Err("Release 1 book packages must have an empty assets list.".into());
     }
@@ -142,6 +173,10 @@ pub(crate) fn validate_metadata(pub_data: &Publication) -> Result<(), String> {
                 "Page {number} contains markup. Export accepts plain story text only."
             ));
         }
+        validate_formatting(&page.text_align, &page.font_size, &page.image_alt)
+            .map_err(|e| format!("Page {number}: {e}"))?;
+        validate_layout(&page.layout)
+            .map_err(|e| format!("Page {number}: {e}"))?;
     }
     Ok(())
 }
@@ -163,6 +198,10 @@ pub(crate) fn from_book(source: &BookWithPages) -> Result<Publication, String> {
         pages.push(PublicationPage {
             id: page.id.clone(),
             text: page.text.clone(),
+            text_align: page.text_align.clone(),
+            font_size: page.font_size.clone(),
+            layout: page.layout.clone(),
+            image_alt: page.image_alt.clone(),
         });
     }
     let pub_data = Publication {
@@ -173,6 +212,8 @@ pub(crate) fn from_book(source: &BookWithPages) -> Result<Publication, String> {
         author: book.author.clone(),
         age_band: book.age_band.clone(),
         trim: book.trim.clone(),
+        cover_color: book.cover_color.clone(),
+        cover_alt: book.cover_alt.clone(),
         created_at: book.created_at.clone(),
         updated_at: book.updated_at.clone(),
         pages,
@@ -344,5 +385,33 @@ mod tests {
         let huge_path = folder.path().join("huge.json");
         fs::write(&huge_path, vec![b' '; MAX_PACKAGE_BYTES + 16]).unwrap();
         assert!(load_from_path(&huge_path).unwrap_err().contains("4 MiB"));
+    }
+
+    #[test]
+    fn decodes_legacy_v1_json_without_cover_or_layout_fields() {
+        let legacy_json = br#"{
+            "format": "pagemaster-publication",
+            "version": 1,
+            "id": "legacy-book-1",
+            "title": "Old Story",
+            "author": "Legacy Author",
+            "age_band": "4-7",
+            "trim": "square-8x8",
+            "created_at": "100",
+            "updated_at": "100",
+            "pages": [
+                {"id": "p1", "text": "One"},
+                {"id": "p2", "text": "Two"},
+                {"id": "p3", "text": "Three"},
+                {"id": "p4", "text": "Four"}
+            ],
+            "assets": []
+        }"#;
+        let decoded = decode(legacy_json).unwrap();
+        assert_eq!(decoded.cover_color, DEFAULT_COVER_COLOR);
+        assert_eq!(decoded.cover_alt, "");
+        assert_eq!(decoded.pages[0].layout, "art-top");
+        assert_eq!(decoded.pages[0].text_align, "left");
+        assert_eq!(decoded.pages[0].font_size, "md");
     }
 }

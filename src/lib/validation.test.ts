@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { containsMarkup, validateBookInput, isValidBookInput } from "./validation";
-import type { NewBookInput } from "./types";
+import {
+  containsMarkup,
+  isValidBookInput,
+  isValidCoverColor,
+  validateBookInput,
+  validateUpdateBookInput,
+} from "./validation";
+import type { NewBookInput, UpdateBookInput } from "./types";
 
 const valid: NewBookInput = {
   title: "Moon Boat",
@@ -51,5 +57,59 @@ describe("validateBookInput", () => {
     expect(validateBookInput({ ...valid, page_count: 65 })).toHaveProperty("page_count");
     expect(validateBookInput({ ...valid, page_count: 4 })).not.toHaveProperty("page_count");
     expect(validateBookInput({ ...valid, page_count: 64 })).not.toHaveProperty("page_count");
+  });
+});
+
+describe("isValidCoverColor", () => {
+  it("accepts exact 6-digit hex colors and rejects malformed values", () => {
+    expect(isValidCoverColor("#8c3f1d")).toBe(true);
+    expect(isValidCoverColor("#2A5C4F")).toBe(true);
+    expect(isValidCoverColor("8c3f1d")).toBe(false);
+    expect(isValidCoverColor("#fff")).toBe(false);
+    expect(isValidCoverColor("#1234567")).toBe(false);
+    expect(isValidCoverColor("#12345g")).toBe(false);
+  });
+});
+
+describe("validateUpdateBookInput", () => {
+  const validUpdate: UpdateBookInput = {
+    id: "book-1",
+    title: "Moon Boat",
+    author: "Nate",
+    age_band: "4-7",
+    cover_color: "#8c3f1d",
+    cover_alt: "A wooden boat under a silver moon",
+  };
+
+  it("accepts valid book settings and cover metadata", () => {
+    expect(validateUpdateBookInput(validUpdate)).toEqual({});
+  });
+
+  it("rejects empty or markup title/author and invalid age band", () => {
+    expect(validateUpdateBookInput({ ...validUpdate, title: "  " })).toHaveProperty("title");
+    expect(validateUpdateBookInput({ ...validUpdate, title: "<h1>Bad</h1>" })).toHaveProperty("title");
+    expect(validateUpdateBookInput({ ...validUpdate, author: "" })).toHaveProperty("author");
+    expect(validateUpdateBookInput({ ...validUpdate, author: "javascript:alert(1)" })).toHaveProperty(
+      "author",
+    );
+    expect(validateUpdateBookInput({ ...validUpdate, age_band: "13+" })).toHaveProperty("age_band");
+  });
+
+  it("rejects invalid cover_color and overlong or markup cover_alt", () => {
+    expect(validateUpdateBookInput({ ...validUpdate, cover_color: "#123" })).toHaveProperty(
+      "cover_color",
+    );
+    expect(validateUpdateBookInput({ ...validUpdate, cover_color: "red" })).toHaveProperty(
+      "cover_color",
+    );
+    expect(
+      validateUpdateBookInput({ ...validUpdate, cover_alt: "C".repeat(241) }),
+    ).toHaveProperty("cover_alt");
+    expect(
+      validateUpdateBookInput({ ...validUpdate, cover_alt: "<script>xss</script>" }),
+    ).toHaveProperty("cover_alt");
+    expect(
+      validateUpdateBookInput({ ...validUpdate, cover_alt: "2 < 3 lanterns on a hill" }),
+    ).toEqual({});
   });
 });

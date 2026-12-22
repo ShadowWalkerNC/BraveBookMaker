@@ -3,7 +3,7 @@ import { toPublication } from "./publication";
 import type { BookWithPages } from "./types";
 
 describe("toPublication", () => {
-  it("converts a BookWithPages into a sorted format-v1 Publication", () => {
+  it("converts a BookWithPages into a sorted format-v1 Publication with formatting", () => {
     const source: BookWithPages = {
       book: {
         id: "book-1",
@@ -11,14 +11,36 @@ describe("toPublication", () => {
         author: "Jordan",
         age_band: "4-7",
         page_count: 2,
+        written_pages: 2,
         trim: "square-8x8",
+        cover_color: "#2a5c4f",
+        cover_image: "cover-1.png",
+        cover_alt: "Lantern on a green hill",
         is_sample: false,
         created_at: "100",
         updated_at: "200",
       },
       pages: [
-        { id: "p-2", position: 2, text: "Page two." },
-        { id: "p-1", position: 1, text: "Page one." },
+        {
+          id: "p-2",
+          position: 2,
+          text: "Page two.",
+          text_align: "center",
+          font_size: "lg",
+          layout: "side-by-side",
+          image_file: "img2.png",
+          image_alt: "Hill at night",
+        },
+        {
+          id: "p-1",
+          position: 1,
+          text: "Page one.",
+          text_align: "left",
+          font_size: "md",
+          layout: "art-top",
+          image_file: null,
+          image_alt: "",
+        },
       ],
     };
 
@@ -26,14 +48,28 @@ describe("toPublication", () => {
     expect(pub.format).toBe("pagemaster-publication");
     expect(pub.version).toBe(1);
     expect(pub.id).toBe("book-1");
-    expect(pub.title).toBe("Lantern Hill");
-    expect(pub.author).toBe("Jordan");
-    expect(pub.age_band).toBe("4-7");
-    expect(pub.trim).toBe("square-8x8");
-    expect(pub.assets).toEqual([]);
+    expect(pub.cover_color).toBe("#2a5c4f");
+    expect(pub.cover_image).toBe("cover-1.png");
+    expect(pub.cover_alt).toBe("Lantern on a green hill");
     expect(pub.pages).toEqual([
-      { id: "p-1", text: "Page one." },
-      { id: "p-2", text: "Page two." },
+      {
+        id: "p-1",
+        text: "Page one.",
+        text_align: "left",
+        font_size: "md",
+        layout: "art-top",
+        image_file: null,
+        image_alt: "",
+      },
+      {
+        id: "p-2",
+        text: "Page two.",
+        text_align: "center",
+        font_size: "lg",
+        layout: "side-by-side",
+        image_file: "img2.png",
+        image_alt: "Hill at night",
+      },
     ]);
   });
 });

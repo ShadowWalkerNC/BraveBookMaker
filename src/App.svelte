@@ -3,6 +3,7 @@
   import Reader from "./lib/components/Reader.svelte";
   import Storyboard from "./lib/components/Storyboard.svelte";
   import NewBookForm from "./lib/components/NewBookForm.svelte";
+  import ToastHost from "./lib/components/ToastHost.svelte";
   import type { Book, BookWithPages } from "./lib/types";
 
   type View =
@@ -13,7 +14,6 @@
 
   let view = $state<View>({ name: "shelf" });
   let viewMode = $state<"spine" | "list">("spine");
-  // Bumped whenever we return to the shelf so it reloads from disk.
   let shelfKey = $state(0);
 
   function openBook(book: Book) {
@@ -41,14 +41,22 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="app-shell">
+<div class="app-shell" class:is-builder={view.name === "storyboard"}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="app-header">
-    <h1>Pagemaster</h1>
-    <p>Your stories live on this device. No account, no uploads.</p>
+    <div class="header-inner">
+      <button type="button" class="brand-btn" onclick={goShelf} aria-label="Pagemaster home">
+        <span class="brand-mark" aria-hidden="true">PM</span>
+        <span class="brand-text">
+          <span class="brand-title">Pagemaster</span>
+          <span class="brand-sub">Offline Book Studio</span>
+        </span>
+      </button>
+      <div class="header-pill">Local &amp; Private &middot; No Cloud</div>
+    </div>
   </header>
 
-  <main id="main" class="app-main" tabindex="-1">
+  <main id="main" class="app-main" class:app-main-wide={view.name === "storyboard"} tabindex="-1">
     {#if view.name === "shelf"}
       {#key shelfKey}
         <Shelf
@@ -83,4 +91,6 @@
       <NewBookForm onCreated={handleCreated} onCancel={goShelf} />
     {/if}
   </main>
+
+  <ToastHost />
 </div>

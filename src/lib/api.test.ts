@@ -6,13 +6,24 @@ import {
   createBook,
   deleteBook,
   deletePage,
+  exportBackup,
+  exportEpub,
+  exportPdf,
   exportPublication,
   getBook,
+  importBackup,
   importPublication,
   listBooks,
+  pickCoverImage,
+  pickPageImage,
+  readCoverImage,
+  readPageImage,
+  removeCoverImage,
+  removePageImage,
   reorderPage,
-  savePageText,
+  savePage,
   setDirtyState,
+  updateBook,
 } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -43,18 +54,66 @@ describe("api commands", () => {
     expect(mockedInvoke).toHaveBeenCalledWith("create_book", { input });
   });
 
-  it("savePageText passes the book, page ID, original text, and draft", async () => {
-    const result = { id: "page-uuid-2", position: 2, text: "New text." };
-    mockedInvoke.mockResolvedValue(result);
-    await expect(
-      savePageText("book-id", "page-uuid-2", "Old text.", "New text."),
-    ).resolves.toEqual(result);
-    expect(mockedInvoke).toHaveBeenCalledWith("save_page_text", {
+  it("savePage passes full formatted page input", async () => {
+    const input = {
       id: "book-id",
-      pageId: "page-uuid-2",
-      originalText: "Old text.",
-      text: "New text.",
-    });
+      page_id: "page-uuid-2",
+      original_text: "Old text.",
+      text: "New **text**.",
+      text_align: "center" as const,
+      font_size: "lg" as const,
+      layout: "art-top" as const,
+      image_alt: "A sunny hill",
+    };
+    const result = {
+      id: "page-uuid-2",
+      position: 2,
+      text: "New **text**.",
+      text_align: "center",
+      font_size: "lg",
+      layout: "art-top",
+      image_file: null,
+      image_alt: "A sunny hill",
+    };
+    mockedInvoke.mockResolvedValue(result);
+    await expect(savePage(input)).resolves.toEqual(result);
+    expect(mockedInvoke).toHaveBeenCalledWith("save_page", { input });
+  });
+
+  it("updateBook and cover image commands pass expected args", async () => {
+    const input = {
+      id: "b1",
+      title: "Updated Title",
+      author: "Updated Author",
+      age_band: "4-7",
+      cover_color: "#2a5c4f",
+      cover_alt: "Green forest cover",
+    };
+    mockedInvoke.mockResolvedValue({ id: "b1" });
+    await updateBook(input);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("update_book", { input });
+
+    mockedInvoke.mockResolvedValue(null);
+    await pickCoverImage("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("pick_cover_image", { id: "b1" });
+
+    await removeCoverImage("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("remove_cover_image", { id: "b1" });
+
+    await readCoverImage("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("read_cover_image", { id: "b1" });
+  });
+
+  it("image commands pass expected args", async () => {
+    mockedInvoke.mockResolvedValue(null);
+    await pickPageImage("b1", "p1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("pick_page_image", { id: "b1", pageId: "p1" });
+
+    await removePageImage("b1", "p1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("remove_page_image", { id: "b1", pageId: "p1" });
+
+    await readPageImage("b1", "p1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("read_page_image", { id: "b1", pageId: "p1" });
   });
 
   it("storyboard page commands pass expected args", async () => {
@@ -76,14 +135,30 @@ describe("api commands", () => {
     });
   });
 
-  it("exportPublication and importPublication call native dialog commands", async () => {
+  it("export and import commands call native dialog handlers", async () => {
     mockedInvoke.mockResolvedValue("book.json");
     await expect(exportPublication("abc")).resolves.toBe("book.json");
     expect(mockedInvoke).toHaveBeenLastCalledWith("export_publication", { id: "abc" });
 
+    mockedInvoke.mockResolvedValue("book.epub");
+    await expect(exportEpub("abc")).resolves.toBe("book.epub");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("export_epub", { id: "abc" });
+
+    mockedInvoke.mockResolvedValue("book.pdf");
+    await expect(exportPdf("abc")).resolves.toBe("book.pdf");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("export_pdf", { id: "abc" });
+
+    mockedInvoke.mockResolvedValue("book.pagemaster");
+    await expect(exportBackup("abc")).resolves.toBe("book.pagemaster");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("export_backup", { id: "abc" });
+
     mockedInvoke.mockResolvedValue(null);
     await expect(importPublication()).resolves.toBeNull();
     expect(mockedInvoke).toHaveBeenLastCalledWith("import_publication");
+
+    mockedInvoke.mockResolvedValue(null);
+    await expect(importBackup()).resolves.toBeNull();
+    expect(mockedInvoke).toHaveBeenLastCalledWith("import_backup");
   });
 
   it("setDirtyState and confirmClose call window close guard commands", async () => {

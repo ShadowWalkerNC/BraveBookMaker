@@ -4,13 +4,43 @@
     addPage,
     confirmClose,
     deletePage,
-    exportPublication,
+    exportBackup,
+    exportEpub,
+    exportPdf,
     getBook,
+    pickCoverImage,
+    pickPageImage,
+    readCoverImage,
+    readPageImage,
+    removeCoverImage,
+    removePageImage,
     reorderPage,
-    savePageText,
+    savePage,
     setDirtyState,
+    updateBook,
   } from "../api";
-  import { PAGE_COUNT_MAX, PAGE_COUNT_MIN, type BookWithPages } from "../types";
+  import { toastError, toastSuccess } from "../toast.svelte";
+  import {
+    AGE_BANDS,
+    COVER_COLORS,
+    DEFAULT_COVER_COLOR,
+    IMAGE_ALT_MAX_CHARS,
+    PAGE_COUNT_MAX,
+    PAGE_COUNT_MIN,
+    PAGE_LAYOUTS,
+    type BookWithPages,
+    type FontSize,
+    type Page,
+    type PageLayout,
+    type TextAlign,
+    type UpdateBookInput,
+  } from "../types";
+  import {
+    containsMarkup,
+    validateUpdateBookInput,
+    type UpdateBookErrors,
+  } from "../validation";
+  import WysiwygEditor, { type FormatState } from "./WysiwygEditor.svelte";
 
   interface Props {
     bookId: string;
@@ -18,20 +48,84 @@
     onRead: () => void;
   }
 
+  const LAYOUT_LABELS: Record<PageLayout, string> = {
+    "art-top": "Art Top",
+    "side-by-side": "Side-by-Side",
+    "full-bleed": "Full-Bleed",
+    "text-only": "Text Only",
+  };
+
+  const SWATCH_NAMES: Record<string, string> = {
+    "#8c3f1d": "Terracotta",
+    "#2a5c4f": "Forest Green",
+    "#334b76": "Slate Blue",
+    "#7a3647": "Plum Berry",
+    "#6b5825": "Warm Ochre",
+    "#4e3f6b": "Deep Indigo",
+  };
+
   let { bookId, onBack, onRead }: Props = $props();
 
   let headingEl = $state<HTMLHeadingElement | null>(null);
+  let editorRef = $state<WysiwygEditor | null>(null);
   let leaveAlertEl = $state<HTMLDivElement | null>(null);
+  let coverTriggerEl = $state<HTMLButtonElement | null>(null);
+  let coverTitleEl = $state<HTMLInputElement | null>(null);
+  let coverAuthorEl = $state<HTMLInputElement | null>(null);
+  let coverAltEl = $state<HTMLInputElement | null>(null);
+
   let loaded = $state<BookWithPages | null>(null);
   let loadError = $state<string | null>(null);
-  let actionError = $state<string | null>(null);
-  let statusMessage = $state<string | null>(null);
   let selectedPageId = $state<string | null>(null);
+
   let draft = $state("");
+  let textAlign = $state<TextAlign>("left");
+  let fontSize = $state<FontSize>("md");
+  let pageLayout = $state<PageLayout>("art-top");
+  let imageAlt = $state("");
+  let imageUri = $state<string | null>(null);
+  let formatState = $state<FormatState>({ bold: false, italic: false, heading: false });
+
+  let fieldError = $state<string | null>(null);
+  let altError = $state<string | null>(null);
+  let justSaved = $state(false);
+  let saveResetTimer: ReturnType<typeof setTimeout> | null = null;
+
   let busy = $state(false);
-  let exporting = $state(false);
-  let confirmingDeletePageId = $state<string | null>(null);
+  let exporting = $state<string | null>(null);
+  let confirmingDelete = $state(false);
   let pendingLeaveAction = $state<(() => void) | null>(null);
+
+  // Cover & Book Settings Modal state
+  let showCoverModal = $state(false);
+  let bookTitle = $state("");
+  let bookAuthor = $state("");
+  let bookAgeBand = $state<string>(AGE_BANDS[1]);
+  let bookCoverColor = $state<string>(DEFAULT_COVER_COLOR);
+  let bookCoverAlt = $state("");
+  let coverUri = $state<string | null>(null);
+  let coverErrors = $state<UpdateBookErrors>({});
+  let coverBusy = $state(false);
+  let coverSaved = $state(false);
+
+  function syncDraftFromPage(page: Page | null) {
+    draft = page?.text ?? "";
+    textAlign = page?.text_align ?? "left";
+    fontSize = page?.font_size ?? "md";
+    pageLayout = page?.layout ?? "art-top";
+    imageAlt = page?.image_alt ?? "";
+    fieldError = null;
+    altError = null;
+    formatState = { bold: false, italic: false, heading: false };
+  }
+
+  function clearJustSaved() {
+    justSaved = false;
+    if (saveResetTimer) {
+      clearTimeout(saveResetTimer);
+      saveResetTimer = null;
+    }
+  }
 
   $effect(() => {
     headingEl?.focus();
@@ -47,7 +141,7 @@
         loaded = result;
         const first = result.pages[0] ?? null;
         selectedPageId = first?.id ?? null;
-        draft = first?.text ?? "";
+        syncDraftFromPage(first);
       })
       .catch((e: unknown) => {
         if (!active) return;
@@ -61,12 +155,77 @@
   let selectedPage = $derived(
     loaded?.pages.find((p) => p.id === selectedPageId) ?? null,
   );
-  let isDirty = $derived(
-    selectedPage !== null && draft !== selectedPage.text,
+  let selectedIndex = $derived(
+    loaded?.pages.findIndex((p) => p.id === selectedPageId) ?? -1,
   );
   let pageCount = $derived(loaded?.pages.length ?? 0);
   let isSample = $derived(loaded?.book.is_sample ?? false);
 
+  let writtenCount = $derived(
+    (loaded?.pages ?? []).filter((p) => p.text.trim().length > 0).length,
+  );
+  let progressPct = $derived(
+    pageCount > 0 ? Math.round((writtenCount / pageCount) * 100) : 0,
+  );
+
+  let isDirty = $derived(
+    selectedPage !== null &&
+      (draft !== selectedPage.text ||
+        textAlign !== selectedPage.text_align ||
+        fontSize !== selectedPage.font_size ||
+        pageLayout !== selectedPage.layout ||
+        imageAlt !== selectedPage.image_alt),
+  );
+
+  // Clear green "Saved ✓" badge as soon as the user modifies anything.
+  $effect(() => {
+    if (isDirty && justSaved) {
+      clearJustSaved();
+    }
+  });
+
+  // Load current page's illustration data URI (CSP-safe).
+  $effect(() => {
+    const book = loaded;
+    const page = selectedPage;
+    if (!book || !page || !page.image_file) {
+      imageUri = null;
+      return;
+    }
+    let active = true;
+    readPageImage(book.book.id, page.id)
+      .then((uri) => {
+        if (active) imageUri = uri;
+      })
+      .catch(() => {
+        if (active) imageUri = null;
+      });
+    return () => {
+      active = false;
+    };
+  });
+
+  // Load book cover image data URI independently.
+  $effect(() => {
+    const book = loaded?.book;
+    if (!book || !book.cover_image) {
+      coverUri = null;
+      return;
+    }
+    let active = true;
+    readCoverImage(book.id)
+      .then((uri) => {
+        if (active) coverUri = uri;
+      })
+      .catch(() => {
+        if (active) coverUri = null;
+      });
+    return () => {
+      active = false;
+    };
+  });
+
+  // Keep Rust informed of dirty state for native OS window close guard.
   $effect(() => {
     void setDirtyState(isDirty).catch(() => {});
     return () => {
@@ -105,7 +264,7 @@
   }
 
   function guardNavigation(action: () => void) {
-    if (busy || exporting) return;
+    if (busy || exporting || coverBusy) return;
     if (isDirty) {
       pendingLeaveAction = action;
       return;
@@ -114,7 +273,8 @@
   }
 
   function discardAndProceed() {
-    if (selectedPage) draft = selectedPage.text;
+    syncDraftFromPage(selectedPage);
+    clearJustSaved();
     const action = pendingLeaveAction;
     pendingLeaveAction = null;
     action?.();
@@ -127,36 +287,220 @@
   function selectPage(pageId: string) {
     if (pageId === selectedPageId) return;
     guardNavigation(() => {
-      const target = loaded?.pages.find((p) => p.id === pageId);
+      const target = loaded?.pages.find((p) => p.id === pageId) ?? null;
       if (!target) return;
       selectedPageId = target.id;
-      draft = target.text;
-      actionError = null;
-      statusMessage = null;
-      confirmingDeletePageId = null;
+      syncDraftFromPage(target);
+      confirmingDelete = false;
+      clearJustSaved();
     });
+  }
+
+  function goPrev() {
+    if (loaded && selectedIndex > 0) {
+      selectPage(loaded.pages[selectedIndex - 1].id);
+    }
+  }
+
+  function goNext() {
+    if (loaded && selectedIndex >= 0 && selectedIndex < loaded.pages.length - 1) {
+      selectPage(loaded.pages[selectedIndex + 1].id);
+    }
+  }
+
+  function openCoverModal() {
+    if (!loaded || isSample) return;
+    bookTitle = loaded.book.title;
+    bookAuthor = loaded.book.author;
+    bookAgeBand = loaded.book.age_band;
+    bookCoverColor = loaded.book.cover_color || DEFAULT_COVER_COLOR;
+    bookCoverAlt = loaded.book.cover_alt;
+    coverErrors = {};
+    coverSaved = false;
+    showCoverModal = true;
+    requestAnimationFrame(() => coverTitleEl?.focus());
+  }
+
+  function closeCoverModal() {
+    if (coverBusy) return;
+    showCoverModal = false;
+    requestAnimationFrame(() => coverTriggerEl?.focus());
+  }
+
+  async function handleSaveCoverSettings(event?: SubmitEvent) {
+    event?.preventDefault();
+    if (!loaded || isSample || coverBusy) return;
+    const input: UpdateBookInput = {
+      id: loaded.book.id,
+      title: bookTitle.trim(),
+      author: bookAuthor.trim(),
+      age_band: bookAgeBand,
+      cover_color: bookCoverColor,
+      cover_alt: bookCoverAlt.trim(),
+    };
+    const errors = validateUpdateBookInput(input);
+    coverErrors = errors;
+    if (Object.keys(errors).length > 0) {
+      toastError("Please fix the highlighted cover settings before saving.");
+      if (errors.title) coverTitleEl?.focus();
+      else if (errors.author) coverAuthorEl?.focus();
+      else if (errors.cover_alt) coverAltEl?.focus();
+      return;
+    }
+
+    coverBusy = true;
+    try {
+      const updated = await updateBook(input);
+      loaded = { ...loaded, book: updated };
+      bookTitle = updated.title;
+      bookAuthor = updated.author;
+      bookAgeBand = updated.age_band;
+      bookCoverColor = updated.cover_color;
+      bookCoverAlt = updated.cover_alt;
+      coverSaved = true;
+      toastSuccess("Cover and book settings saved.");
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      toastError(`Could not save cover settings: ${msg}`);
+    } finally {
+      coverBusy = false;
+    }
+  }
+
+  async function handlePickCoverImage() {
+    if (!loaded || isSample || coverBusy) return;
+    coverBusy = true;
+    try {
+      const updated = await pickCoverImage(loaded.book.id);
+      if (updated) {
+        loaded = { ...loaded, book: updated };
+        coverUri = await readCoverImage(updated.id);
+        toastSuccess("Updated cover image.");
+      }
+    } catch (e: unknown) {
+      toastError(e instanceof Error ? e.message : String(e));
+    } finally {
+      coverBusy = false;
+    }
+  }
+
+  async function handleRemoveCoverImage() {
+    if (!loaded || isSample || coverBusy || !loaded.book.cover_image) return;
+    coverBusy = true;
+    try {
+      const updated = await removeCoverImage(loaded.book.id);
+      loaded = { ...loaded, book: updated };
+      coverUri = null;
+      toastSuccess("Removed cover image.");
+    } catch (e: unknown) {
+      toastError(e instanceof Error ? e.message : String(e));
+    } finally {
+      coverBusy = false;
+    }
   }
 
   async function saveCurrentPage() {
     if (!loaded || !selectedPage || busy || isSample) return;
+    fieldError = null;
+    altError = null;
+
+    if (!draft.trim()) {
+      fieldError = `Page ${selectedPage.position} is empty. Write your story text before saving.`;
+      toastError(fieldError);
+      editorRef?.focus();
+      return;
+    }
+    if (containsMarkup(draft)) {
+      fieldError = "Use plain text (no HTML tags or executable links). Formatting buttons are safe.";
+      toastError(fieldError);
+      editorRef?.focus();
+      return;
+    }
+    if ([...imageAlt.trim()].length > IMAGE_ALT_MAX_CHARS) {
+      altError = `Image description must be ${IMAGE_ALT_MAX_CHARS} characters or fewer.`;
+      toastError(altError);
+      return;
+    }
+    if (containsMarkup(imageAlt)) {
+      altError = "Image description must be plain text.";
+      toastError(altError);
+      return;
+    }
+
     busy = true;
-    actionError = null;
-    statusMessage = null;
     try {
-      const saved = await savePageText(
-        loaded.book.id,
-        selectedPage.id,
-        selectedPage.text,
-        draft,
-      );
+      const saved = await savePage({
+        id: loaded.book.id,
+        page_id: selectedPage.id,
+        original_text: selectedPage.text,
+        text: draft,
+        text_align: textAlign,
+        font_size: fontSize,
+        layout: pageLayout,
+        image_alt: imageAlt.trim(),
+      });
+      const pages = loaded.pages.map((p) => (p.id === saved.id ? saved : p));
+      const newWritten = pages.filter((p) => p.text.trim().length > 0).length;
       loaded = {
-        ...loaded,
-        pages: loaded.pages.map((p) => (p.id === saved.id ? saved : p)),
+        book: { ...loaded.book, written_pages: newWritten },
+        pages,
       };
       draft = saved.text;
-      statusMessage = `Page ${saved.position} saved.`;
+      textAlign = saved.text_align;
+      fontSize = saved.font_size;
+      pageLayout = saved.layout;
+      imageAlt = saved.image_alt;
+      justSaved = true;
+      if (saveResetTimer) clearTimeout(saveResetTimer);
+      saveResetTimer = setTimeout(() => {
+        justSaved = false;
+      }, 3000);
+      toastSuccess(`Page ${saved.position} saved.`);
     } catch (e: unknown) {
-      actionError = e instanceof Error ? e.message : String(e);
+      const msg = e instanceof Error ? e.message : String(e);
+      fieldError = msg;
+      toastError(`Could not save Page ${selectedPage.position}: ${msg}`);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handlePickImage() {
+    if (!loaded || !selectedPage || busy || isSample) return;
+    busy = true;
+    try {
+      const updated = await pickPageImage(loaded.book.id, selectedPage.id);
+      if (updated) {
+        loaded = {
+          ...loaded,
+          pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
+        };
+        const uri = await readPageImage(loaded.book.id, updated.id);
+        imageUri = uri;
+        toastSuccess(`Added illustration to Page ${updated.position}.`);
+      }
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      toastError(msg);
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function handleRemoveImage() {
+    if (!loaded || !selectedPage || busy || isSample || !selectedPage.image_file) return;
+    busy = true;
+    try {
+      const updated = await removePageImage(loaded.book.id, selectedPage.id);
+      loaded = {
+        ...loaded,
+        pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
+      };
+      imageUri = null;
+      toastSuccess(`Removed illustration from Page ${updated.position}.`);
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      toastError(msg);
     } finally {
       busy = false;
     }
@@ -167,101 +511,121 @@
     guardNavigation(async () => {
       if (!loaded) return;
       busy = true;
-      actionError = null;
-      statusMessage = null;
       try {
         const updated = await addPage(loaded.book.id);
         loaded = updated;
-        const added = updated.pages[updated.pages.length - 1];
-        if (added) {
-          selectedPageId = added.id;
-          draft = added.text;
-        }
-        statusMessage = `Added page ${updated.pages.length}.`;
+        const added = updated.pages[updated.pages.length - 1] ?? null;
+        selectedPageId = added?.id ?? null;
+        syncDraftFromPage(added);
+        clearJustSaved();
+        toastSuccess(`Added Page ${updated.pages.length}.`);
       } catch (e: unknown) {
-        actionError = e instanceof Error ? e.message : String(e);
+        toastError(e instanceof Error ? e.message : String(e));
       } finally {
         busy = false;
       }
     });
   }
 
-  async function handleReorder(pageId: string, direction: "up" | "down") {
-    if (!loaded || busy || isSample) return;
+  async function handleReorder(direction: "up" | "down") {
+    if (!loaded || !selectedPage || busy || isSample) return;
+    const pid = selectedPage.id;
     guardNavigation(async () => {
       if (!loaded) return;
       busy = true;
-      actionError = null;
-      statusMessage = null;
       try {
-        const updated = await reorderPage(loaded.book.id, pageId, direction);
+        const updated = await reorderPage(loaded.book.id, pid, direction);
         loaded = updated;
-        const current = updated.pages.find((p) => p.id === selectedPageId);
-        if (current) draft = current.text;
-        statusMessage = "Page order updated.";
+        const cur = updated.pages.find((p) => p.id === pid) ?? null;
+        syncDraftFromPage(cur);
+        toastSuccess(direction === "up" ? "Moved page left." : "Moved page right.");
       } catch (e: unknown) {
-        actionError = e instanceof Error ? e.message : String(e);
+        toastError(e instanceof Error ? e.message : String(e));
       } finally {
         busy = false;
       }
     });
   }
 
-  function handleDeletePage(pageId: string) {
-    if (!loaded || busy || isSample || pageCount <= PAGE_COUNT_MIN) return;
+  function handleDeletePage() {
+    if (!loaded || !selectedPage || busy || isSample || pageCount <= PAGE_COUNT_MIN) return;
+    const pid = selectedPage.id;
     guardNavigation(async () => {
       if (!loaded) return;
-      confirmingDeletePageId = null;
+      confirmingDelete = false;
       busy = true;
-      actionError = null;
-      statusMessage = null;
       try {
-        const updated = await deletePage(loaded.book.id, pageId);
+        const updated = await deletePage(loaded.book.id, pid);
         loaded = updated;
         const nextSelected =
-          updated.pages.find((p) => p.id === selectedPageId) ??
+          updated.pages[Math.min(selectedIndex, updated.pages.length - 1)] ??
           updated.pages[0] ??
           null;
         selectedPageId = nextSelected?.id ?? null;
-        draft = nextSelected?.text ?? "";
-        statusMessage = "Page deleted.";
+        syncDraftFromPage(nextSelected);
+        clearJustSaved();
+        toastSuccess("Page deleted.");
       } catch (e: unknown) {
-        actionError = e instanceof Error ? e.message : String(e);
+        toastError(e instanceof Error ? e.message : String(e));
       } finally {
         busy = false;
       }
     });
   }
 
-  async function handleExport() {
+  async function handleExport(kind: "pdf" | "epub" | "backup") {
     if (!loaded || busy || exporting) return;
     if (isDirty) {
-      actionError = "Save or discard your current draft before exporting.";
+      fieldError = "Save or discard your changes on this page before exporting.";
+      toastError(fieldError);
       return;
     }
-    exporting = true;
-    actionError = null;
-    statusMessage = null;
+    const firstBlank = loaded.pages.find((p) => p.text.trim().length === 0);
+    if (firstBlank) {
+      selectedPageId = firstBlank.id;
+      syncDraftFromPage(firstBlank);
+      fieldError = `Page ${firstBlank.position} is empty. Write story text before exporting.`;
+      toastError(fieldError);
+      requestAnimationFrame(() => editorRef?.focus());
+      return;
+    }
+
+    exporting = kind;
     try {
-      const fileName = await exportPublication(loaded.book.id);
+      const fileName =
+        kind === "pdf"
+          ? await exportPdf(loaded.book.id)
+          : kind === "epub"
+            ? await exportEpub(loaded.book.id)
+            : await exportBackup(loaded.book.id);
       if (fileName) {
-        statusMessage = `Exported book file: ${fileName}`;
+        const label = kind === "backup" ? "BACKUP" : kind.toUpperCase();
+        toastSuccess(`Exported ${label}: ${fileName}`);
       }
     } catch (e: unknown) {
-      actionError = e instanceof Error ? e.message : String(e);
+      const msg = e instanceof Error ? e.message : String(e);
+      fieldError = msg;
+      toastError(msg);
     } finally {
-      exporting = false;
+      exporting = null;
     }
-  }
-
-  function previewText(text: string): string {
-    const trimmed = text.trim();
-    if (!trimmed) return "Blank page";
-    return trimmed.length > 48 ? `${trimmed.slice(0, 48)}…` : trimmed;
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
+      event.preventDefault();
+      if (showCoverModal) {
+        void handleSaveCoverSettings();
+      } else {
+        void saveCurrentPage();
+      }
+      return;
+    }
     if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (showCoverModal) {
+      closeCoverModal();
+      return;
+    }
     if (pendingLeaveAction) {
       cancelLeave();
       return;
@@ -272,194 +636,665 @@
 
 <svelte:window onbeforeunload={handleBeforeUnload} onkeydown={handleKeydown} />
 
-<div class="toolbar">
-  <button
-    type="button"
-    class="btn btn-secondary"
-    onclick={() => guardNavigation(onBack)}
-    disabled={busy || exporting}
-  >
-    &larr; Shelf
-  </button>
-  {#if loaded}
-    <h2 tabindex="-1" bind:this={headingEl}>{loaded.book.title} — Storyboard</h2>
-    <div class="form-actions">
+<div class="builder-shell">
+  <!-- Zone 1: Top Studio Bar with progress indicator, cover settings & exporters -->
+  <header class="builder-topbar">
+    <div class="builder-topbar-left">
       <button
         type="button"
-        class="btn btn-secondary"
-        onclick={() => guardNavigation(onRead)}
-        disabled={busy || exporting}
+        class="btn btn-secondary btn-compact"
+        onclick={() => guardNavigation(onBack)}
+        disabled={busy || exporting !== null || coverBusy}
       >
-        Read book
+        &larr; Library
       </button>
-      <button
-        type="button"
-        class="btn btn-primary"
-        onclick={handleExport}
-        disabled={busy || exporting || pageCount === 0}
-      >
-        {exporting ? "Exporting…" : "Export book file"}
-      </button>
+      {#if loaded}
+        <span
+          class="topbar-cover-swatch"
+          style={`background: ${loaded.book.cover_color}`}
+          aria-hidden="true"
+        ></span>
+        <h2 class="builder-title" tabindex="-1" bind:this={headingEl}>
+          {loaded.book.title}
+        </h2>
+      {/if}
     </div>
-  {/if}
-</div>
 
-{#if pendingLeaveAction}
-  <div
-    class="status status-error"
-    role="alert"
-    tabindex="-1"
-    bind:this={leaveAlertEl}
-  >
-    <p><strong>You have unsaved changes on Page {selectedPage?.position}.</strong></p>
-    <div class="form-actions">
-      <button type="button" class="btn btn-danger" onclick={discardAndProceed}>
-        Discard draft and continue
-      </button>
-      <button type="button" class="btn btn-secondary" onclick={cancelLeave}>
-        Keep editing
-      </button>
-    </div>
-  </div>
-{/if}
+    {#if loaded}
+      <div class="builder-progress">
+        <div
+          class="progress-track"
+          role="progressbar"
+          aria-valuenow={writtenCount}
+          aria-valuemin={0}
+          aria-valuemax={pageCount}
+          aria-label="Book completion progress"
+        >
+          <div
+            class="progress-fill"
+            class:is-complete={progressPct === 100}
+            style={`width: ${progressPct}%`}
+          ></div>
+        </div>
+        <span class="progress-label">
+          {writtenCount}/{pageCount} pages ({progressPct}%)
+        </span>
+      </div>
 
-{#if actionError}
-  <p class="status status-error" role="alert">{actionError}</p>
-{/if}
-{#if statusMessage}
-  <p class="status-note" role="status">{statusMessage}</p>
-{/if}
-
-{#if loadError}
-  <div class="status status-error" role="alert">
-    <p><strong>Could not open storyboard.</strong> {loadError}</p>
-  </div>
-{:else if !loaded}
-  <p>Loading storyboard&hellip;</p>
-{:else if isSample}
-  <div class="status" role="status">
-    <p>The sample book is read-only. Create a new book to edit pages and reorder them.</p>
-    <button type="button" class="btn btn-primary" onclick={onRead}>Open Reader</button>
-  </div>
-{:else}
-  <div class="storyboard-layout">
-    <aside class="storyboard-list" aria-label="Book pages">
-      <div class="storyboard-list-header">
-        <h3>Pages ({pageCount})</h3>
+      <div class="builder-topbar-actions">
+        {#if !isSample}
+          <button
+            bind:this={coverTriggerEl}
+            type="button"
+            class="btn btn-secondary btn-compact"
+            onclick={openCoverModal}
+            disabled={busy || exporting !== null || coverBusy}
+          >
+            Cover &amp; Settings
+          </button>
+        {/if}
         <button
           type="button"
-          class="btn btn-secondary"
-          onclick={handleAddPage}
-          disabled={busy || pageCount >= PAGE_COUNT_MAX}
+          class="btn btn-secondary btn-compact"
+          onclick={() => guardNavigation(onRead)}
+          disabled={busy || exporting !== null || coverBusy}
         >
-          + Add page
+          Read
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={() => handleExport("pdf")}
+          disabled={busy || exporting !== null || pageCount === 0}
+        >
+          {exporting === "pdf" ? "Exporting…" : "Export PDF"}
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={() => handleExport("epub")}
+          disabled={busy || exporting !== null || pageCount === 0}
+        >
+          {exporting === "epub" ? "Exporting…" : "Export EPUB"}
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={() => handleExport("backup")}
+          disabled={busy || exporting !== null || pageCount === 0}
+          title="Export lossless .pagemaster backup"
+        >
+          {exporting === "backup" ? "…" : "Backup"}
         </button>
       </div>
-      <ul>
-        {#each loaded.pages as page, i (page.id)}
-          <li class="storyboard-item" class:is-selected={page.id === selectedPageId}>
+    {/if}
+  </header>
+
+  {#if pendingLeaveAction}
+    <div
+      class="status status-error builder-banner"
+      role="alert"
+      tabindex="-1"
+      bind:this={leaveAlertEl}
+    >
+      <p><strong>Unsaved changes on Page {selectedPage?.position}.</strong></p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-danger btn-compact" onclick={discardAndProceed}>
+          Discard &amp; continue
+        </button>
+        <button type="button" class="btn btn-secondary btn-compact" onclick={cancelLeave}>
+          Keep editing
+        </button>
+      </div>
+    </div>
+  {/if}
+
+  {#if loadError}
+    <div class="status status-error" role="alert">
+      <p><strong>Could not open book builder.</strong> {loadError}</p>
+    </div>
+  {:else if !loaded}
+    <p class="builder-loading">Loading book builder&hellip;</p>
+  {:else if isSample}
+    <div class="status" role="status">
+      <p>The sample book is read-only. Create a new book to edit pages, add art, and export.</p>
+      <button type="button" class="btn btn-primary" onclick={onRead}>Open Reader</button>
+    </div>
+  {:else if selectedPage}
+    <!-- Zone 2: Viewport-locked Book Spread (4 live layouts) -->
+    <div class={`builder-spread layout-${pageLayout}`}>
+      <!-- Illustration Panel -->
+      <section class="spread-pane art-pane" aria-label="Page illustration">
+        <div class="pane-header">
+          <span class="pane-label">Page {selectedPage.position} Illustration</span>
+          <div class="pane-actions">
             <button
               type="button"
-              class="btn btn-secondary storyboard-select"
-              onclick={() => selectPage(page.id)}
-              aria-current={page.id === selectedPageId ? "page" : undefined}
+              class="btn btn-secondary btn-compact"
+              onclick={handlePickImage}
               disabled={busy}
             >
-              <strong>Page {page.position}</strong>
-              <span class="storyboard-preview">{previewText(page.text)}</span>
+              {imageUri ? "Replace" : "+ Add image"}
             </button>
-            <div class="storyboard-item-actions">
+            {#if imageUri}
               <button
                 type="button"
-                class="btn btn-secondary"
-                onclick={() => handleReorder(page.id, "up")}
-                disabled={busy || i === 0}
-                aria-label={`Move page ${page.position} up`}
+                class="btn btn-danger btn-compact"
+                onclick={handleRemoveImage}
+                disabled={busy}
               >
-                &uarr;
+                Remove
               </button>
-              <button
-                type="button"
-                class="btn btn-secondary"
-                onclick={() => handleReorder(page.id, "down")}
-                disabled={busy || i === pageCount - 1}
-                aria-label={`Move page ${page.position} down`}
-              >
-                &darr;
-              </button>
-              {#if confirmingDeletePageId === page.id}
-                <button
-                  type="button"
-                  class="btn btn-danger"
-                  onclick={() => handleDeletePage(page.id)}
-                  disabled={busy}
-                >
-                  Confirm
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-secondary"
-                  onclick={() => (confirmingDeletePageId = null)}
-                  disabled={busy}
-                >
-                  Cancel
-                </button>
-              {:else}
-                <button
-                  type="button"
-                  class="btn btn-danger"
-                  onclick={() => (confirmingDeletePageId = page.id)}
-                  disabled={busy || pageCount <= PAGE_COUNT_MIN}
-                  aria-label={`Delete page ${page.position}`}
-                >
-                  Delete
-                </button>
-              {/if}
-            </div>
-          </li>
-        {/each}
-      </ul>
-    </aside>
-
-    <section class="storyboard-editor" aria-label="Page editor">
-      {#if selectedPage}
-        <div class="editor-field">
-          <label for="storyboard-draft">Page {selectedPage.position} story text</label>
-          <textarea
-            id="storyboard-draft"
-            rows="10"
-            bind:value={draft}
-            disabled={busy}
-            placeholder="Write this page in plain text..."
-          ></textarea>
-          <p class="hint">
-            Plain text only (no HTML or executable links). Math like 2 &lt; 3 and x &lt; y is allowed.
-            {#if isDirty}
-              <strong>Unsaved changes.</strong>
             {/if}
-          </p>
-          <div class="form-actions">
+          </div>
+        </div>
+
+        <div class="art-frame">
+          {#if imageUri}
+            <img src={imageUri} alt={imageAlt || `Page ${selectedPage.position} illustration`} />
+          {:else}
+            <button type="button" class="art-placeholder" onclick={handlePickImage} disabled={busy}>
+              <span class="art-placeholder-title">Add an illustration</span>
+              <span class="art-placeholder-hint">PNG, JPG, or WebP &middot; stays local on this PC</span>
+            </button>
+          {/if}
+        </div>
+
+        <div class="alt-field">
+          <label for="page-image-alt">Image description (alt text)</label>
+          <input
+            id="page-image-alt"
+            type="text"
+            bind:value={imageAlt}
+            disabled={busy}
+            placeholder="Describe this picture for screen readers"
+            aria-invalid={altError ? "true" : undefined}
+            aria-describedby={altError ? "alt-error" : undefined}
+            oninput={() => (altError = null)}
+          />
+          {#if altError}
+            <p class="field-error-text" id="alt-error" role="alert">{altError}</p>
+          {/if}
+        </div>
+      </section>
+
+      <!-- Formatted WYSIWYG Story Editor Panel -->
+      <section class="spread-pane text-pane" aria-label="Page story editor">
+        <div class="format-toolbar" role="toolbar" aria-label="Text formatting and layout">
+          <div class="tool-group">
             <button
               type="button"
-              class="btn btn-primary"
-              onclick={saveCurrentPage}
-              disabled={busy || !isDirty}
+              class="tool-btn"
+              class:is-active={formatState.bold}
+              aria-pressed={formatState.bold}
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => editorRef?.toggleBold()}
+              title="Bold"
+              aria-label="Bold"
+              disabled={busy}
             >
-              {busy ? "Saving…" : "Save page"}
+              <strong>B</strong>
             </button>
             <button
               type="button"
-              class="btn btn-secondary"
-              onclick={() => {
-                if (selectedPage) draft = selectedPage.text;
-              }}
-              disabled={busy || !isDirty}
+              class="tool-btn"
+              class:is-active={formatState.italic}
+              aria-pressed={formatState.italic}
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => editorRef?.toggleItalic()}
+              title="Italic"
+              aria-label="Italic"
+              disabled={busy}
             >
-              Discard changes
+              <em>I</em>
+            </button>
+            <button
+              type="button"
+              class="tool-btn"
+              class:is-active={formatState.heading}
+              aria-pressed={formatState.heading}
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => editorRef?.toggleHeading()}
+              title="Heading"
+              aria-label="Toggle heading"
+              disabled={busy}
+            >
+              H
+            </button>
+          </div>
+
+          <div class="tool-group" role="group" aria-label="Font size">
+            {#each ["sm", "md", "lg"] as size (size)}
+              <button
+                type="button"
+                class="tool-btn"
+                class:is-active={fontSize === size}
+                aria-pressed={fontSize === size}
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => (fontSize = size as FontSize)}
+                title={`Text size: ${size.toUpperCase()}`}
+                disabled={busy}
+              >
+                {size === "sm" ? "S" : size === "md" ? "M" : "L"}
+              </button>
+            {/each}
+          </div>
+
+          <div class="tool-group" role="group" aria-label="Text alignment">
+            {#each ["left", "center", "right"] as align (align)}
+              <button
+                type="button"
+                class="tool-btn"
+                class:is-active={textAlign === align}
+                aria-pressed={textAlign === align}
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => (textAlign = align as TextAlign)}
+                title={`Align ${align}`}
+                disabled={busy}
+              >
+                {align === "left" ? "L" : align === "center" ? "C" : "R"}
+              </button>
+            {/each}
+          </div>
+
+          <div class="tool-group layout-control">
+            <label for="page-layout">Layout</label>
+            <select
+              id="page-layout"
+              class="layout-select"
+              bind:value={pageLayout}
+              disabled={busy}
+              aria-label="Page layout"
+            >
+              {#each PAGE_LAYOUTS as layoutOption (layoutOption)}
+                <option value={layoutOption}>{LAYOUT_LABELS[layoutOption]}</option>
+              {/each}
+            </select>
+          </div>
+        </div>
+
+        <div class="editor-body">
+          <WysiwygEditor
+            bind:this={editorRef}
+            id="storyboard-draft"
+            value={draft}
+            className={`align-${textAlign} size-${fontSize}`}
+            invalid={fieldError !== null}
+            disabled={busy}
+            placeholder={`Write Page ${selectedPage.position} here… (Ctrl+S to save)`}
+            ariaLabel={`Page ${selectedPage.position} story text`}
+            ariaDescribedby={fieldError ? "story-field-error" : undefined}
+            onChange={(nextValue) => {
+              draft = nextValue;
+              if (fieldError && nextValue.trim()) fieldError = null;
+            }}
+            onFormatState={(state) => (formatState = state)}
+          />
+        </div>
+
+        {#if fieldError}
+          <p class="field-error-text" id="story-field-error" role="alert">{fieldError}</p>
+        {/if}
+
+        <div class="editor-footer">
+          <span class="save-hint">
+            {#if isDirty}
+              <span class="dot dot-dirty" aria-hidden="true"></span> Unsaved changes
+            {:else if justSaved}
+              <span class="dot dot-saved" aria-hidden="true"></span> Saved to this computer
+            {:else if draft.trim()}
+              <span class="dot dot-saved" aria-hidden="true"></span> Up to date
+            {:else}
+              <span class="dot dot-empty" aria-hidden="true"></span> Empty page
+            {/if}
+          </span>
+          <div class="form-actions">
+            {#if isDirty}
+              <button
+                type="button"
+                class="btn btn-secondary btn-compact"
+                onclick={() => syncDraftFromPage(selectedPage)}
+                disabled={busy}
+              >
+                Discard
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="btn btn-compact"
+              class:btn-primary={!justSaved || isDirty}
+              class:btn-saved={justSaved && !isDirty}
+              onclick={saveCurrentPage}
+              disabled={busy}
+            >
+              {#if busy}
+                Saving…
+              {:else if justSaved && !isDirty}
+                Saved &#10003;
+              {:else}
+                Save page
+              {/if}
             </button>
           </div>
         </div>
-      {/if}
-    </section>
+      </section>
+    </div>
+
+    <!-- Zone 3: Fixed Bottom Page Navigation & Progress Strip -->
+    <footer class="builder-dock" aria-label="Page navigation">
+      <div class="dock-nav">
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={goPrev}
+          disabled={busy || selectedIndex <= 0}
+          aria-label="Previous page"
+        >
+          &larr; Prev
+        </button>
+
+        <div class="page-strip" role="tablist" aria-label="Book pages">
+          {#each loaded.pages as page (page.id)}
+            {@const isCurrent = page.id === selectedPageId}
+            {@const isFilled = page.text.trim().length > 0}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={isCurrent}
+              class="page-chip"
+              class:is-current={isCurrent}
+              class:is-written={isFilled}
+              class:is-dirty={isCurrent && isDirty}
+              onclick={() => selectPage(page.id)}
+              disabled={busy}
+              title={isFilled ? `Page ${page.position} (written)` : `Page ${page.position} (empty)`}
+            >
+              <span>{page.position}</span>
+              <span
+                class="chip-dot"
+                class:dot-dirty={isCurrent && isDirty}
+                class:dot-saved={!(isCurrent && isDirty) && isFilled}
+                class:dot-empty={!(isCurrent && isDirty) && !isFilled}
+                aria-hidden="true"
+              ></span>
+            </button>
+          {/each}
+        </div>
+
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={goNext}
+          disabled={busy || selectedIndex < 0 || selectedIndex >= pageCount - 1}
+          aria-label="Next page"
+        >
+          Next &rarr;
+        </button>
+      </div>
+
+      <div class="dock-manage">
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={() => handleReorder("up")}
+          disabled={busy || selectedIndex <= 0}
+          aria-label="Move current page left"
+        >
+          Move &larr;
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={() => handleReorder("down")}
+          disabled={busy || selectedIndex < 0 || selectedIndex >= pageCount - 1}
+          aria-label="Move current page right"
+        >
+          Move &rarr;
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={handleAddPage}
+          disabled={busy || pageCount >= PAGE_COUNT_MAX}
+        >
+          + Page
+        </button>
+        {#if confirmingDelete}
+          <button
+            type="button"
+            class="btn btn-danger btn-compact"
+            onclick={handleDeletePage}
+            disabled={busy}
+          >
+            Confirm
+          </button>
+          <button
+            type="button"
+            class="btn btn-secondary btn-compact"
+            onclick={() => (confirmingDelete = false)}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+        {:else}
+          <button
+            type="button"
+            class="btn btn-danger btn-compact"
+            onclick={() => (confirmingDelete = true)}
+            disabled={busy || pageCount <= PAGE_COUNT_MIN}
+          >
+            Delete
+          </button>
+        {/if}
+      </div>
+    </footer>
+  {/if}
+</div>
+
+{#if showCoverModal && loaded && !isSample}
+  <div
+    class="cover-modal-backdrop"
+    role="presentation"
+    onclick={(e) => {
+      if (e.target === e.currentTarget) closeCoverModal();
+    }}
+  >
+    <div
+      class="cover-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="cover-modal-title"
+    >
+      <div class="cover-modal-header">
+        <h3 id="cover-modal-title">Cover &amp; Book Settings</h3>
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={closeCoverModal}
+          disabled={coverBusy}
+          aria-label="Close cover settings"
+        >
+          Close
+        </button>
+      </div>
+
+      <form class="cover-modal-form" onsubmit={handleSaveCoverSettings} novalidate>
+        <div class="cover-modal-grid">
+          <div class="cover-modal-fields">
+            <div class="field">
+              <label for="cover-book-title">Title</label>
+              <input
+                bind:this={coverTitleEl}
+                id="cover-book-title"
+                type="text"
+                bind:value={bookTitle}
+                disabled={coverBusy}
+                aria-invalid={coverErrors.title ? "true" : undefined}
+                aria-describedby={coverErrors.title ? "cover-title-error" : undefined}
+                oninput={() => {
+                  coverSaved = false;
+                  if (coverErrors.title) coverErrors = { ...coverErrors, title: undefined };
+                }}
+              />
+              {#if coverErrors.title}
+                <p class="error" id="cover-title-error" role="alert">{coverErrors.title}</p>
+              {/if}
+            </div>
+
+            <div class="field">
+              <label for="cover-book-author">Author</label>
+              <input
+                bind:this={coverAuthorEl}
+                id="cover-book-author"
+                type="text"
+                bind:value={bookAuthor}
+                disabled={coverBusy}
+                aria-invalid={coverErrors.author ? "true" : undefined}
+                aria-describedby={coverErrors.author ? "cover-author-error" : undefined}
+                oninput={() => {
+                  coverSaved = false;
+                  if (coverErrors.author) coverErrors = { ...coverErrors, author: undefined };
+                }}
+              />
+              {#if coverErrors.author}
+                <p class="error" id="cover-author-error" role="alert">{coverErrors.author}</p>
+              {/if}
+            </div>
+
+            <div class="field">
+              <label for="cover-book-age">Age band</label>
+              <select
+                id="cover-book-age"
+                bind:value={bookAgeBand}
+                disabled={coverBusy}
+                onchange={() => (coverSaved = false)}
+              >
+                {#each AGE_BANDS as band (band)}
+                  <option value={band}>Ages {band}</option>
+                {/each}
+              </select>
+            </div>
+
+            <div class="field">
+              <span class="field-group-label" id="cover-color-label">Cover color</span>
+              <div class="swatch-row" role="group" aria-labelledby="cover-color-label">
+                {#each COVER_COLORS as swatch (swatch)}
+                  <button
+                    type="button"
+                    class="color-swatch"
+                    class:is-selected={bookCoverColor.toLowerCase() === swatch}
+                    style={`background: ${swatch}`}
+                    aria-pressed={bookCoverColor.toLowerCase() === swatch}
+                    aria-label={`${SWATCH_NAMES[swatch] ?? swatch} (${swatch})`}
+                    disabled={coverBusy}
+                    onclick={() => {
+                      bookCoverColor = swatch;
+                      coverSaved = false;
+                      if (coverErrors.cover_color) {
+                        coverErrors = { ...coverErrors, cover_color: undefined };
+                      }
+                    }}
+                  >
+                    {#if bookCoverColor.toLowerCase() === swatch}
+                      <span aria-hidden="true">&#10003;</span>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+              {#if coverErrors.cover_color}
+                <p class="error" role="alert">{coverErrors.cover_color}</p>
+              {/if}
+            </div>
+          </div>
+
+          <div class="cover-modal-art">
+            <div class="cover-preview-card" style={`--cover-color: ${bookCoverColor}`}>
+              <div class="cover-preview-band" aria-hidden="true"></div>
+              {#if coverUri}
+                <img
+                  src={coverUri}
+                  alt={bookCoverAlt || `${bookTitle || loaded.book.title} cover`}
+                />
+              {:else}
+                <div class="cover-cloth-preview">
+                  <span class="cover-cloth-title">{bookTitle || loaded.book.title}</span>
+                  <span class="cover-cloth-author">by {bookAuthor || loaded.book.author}</span>
+                </div>
+              {/if}
+            </div>
+
+            <div class="form-actions">
+              <button
+                type="button"
+                class="btn btn-secondary btn-compact"
+                onclick={handlePickCoverImage}
+                disabled={coverBusy}
+              >
+                {coverUri ? "Replace cover image" : "+ Pick cover image"}
+              </button>
+              {#if coverUri || loaded.book.cover_image}
+                <button
+                  type="button"
+                  class="btn btn-danger btn-compact"
+                  onclick={handleRemoveCoverImage}
+                  disabled={coverBusy}
+                >
+                  Remove cover image
+                </button>
+              {/if}
+            </div>
+
+            <div class="field">
+              <label for="cover-image-alt">Cover image description (alt text)</label>
+              <input
+                bind:this={coverAltEl}
+                id="cover-image-alt"
+                type="text"
+                bind:value={bookCoverAlt}
+                disabled={coverBusy}
+                placeholder="Describe the cover illustration for screen readers"
+                aria-invalid={coverErrors.cover_alt ? "true" : undefined}
+                aria-describedby={coverErrors.cover_alt ? "cover-alt-error" : undefined}
+                oninput={() => {
+                  coverSaved = false;
+                  if (coverErrors.cover_alt) {
+                    coverErrors = { ...coverErrors, cover_alt: undefined };
+                  }
+                }}
+              />
+              {#if coverErrors.cover_alt}
+                <p class="error" id="cover-alt-error" role="alert">{coverErrors.cover_alt}</p>
+              {/if}
+            </div>
+          </div>
+        </div>
+
+        <div class="cover-modal-footer">
+          <button
+            type="button"
+            class="btn btn-secondary"
+            onclick={closeCoverModal}
+            disabled={coverBusy}
+          >
+            Close
+          </button>
+          <button
+            type="submit"
+            class="btn"
+            class:btn-primary={!coverSaved}
+            class:btn-saved={coverSaved}
+            disabled={coverBusy}
+          >
+            {#if coverBusy}
+              Saving…
+            {:else if coverSaved}
+              Saved &#10003;
+            {:else}
+              Save settings
+            {/if}
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 {/if}

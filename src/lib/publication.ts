@@ -11,9 +11,20 @@ export function toPublication(source: BookWithPages): Publication {
     author: source.book.author,
     age_band: source.book.age_band,
     trim: source.book.trim,
+    cover_color: source.book.cover_color,
+    cover_image: source.book.cover_image,
+    cover_alt: source.book.cover_alt,
     created_at: source.book.created_at,
     updated_at: source.book.updated_at,
-    pages: ordered.map((p) => ({ id: p.id, text: p.text })),
+    pages: ordered.map((p) => ({
+      id: p.id,
+      text: p.text,
+      text_align: p.text_align,
+      font_size: p.font_size,
+      layout: p.layout,
+      image_file: p.image_file,
+      image_alt: p.image_alt,
+    })),
     assets: [],
   };
 }
