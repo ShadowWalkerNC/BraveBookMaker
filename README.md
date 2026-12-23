@@ -1,8 +1,12 @@
-# Pagemaster
+# PageMasterStudio
+
+> Previously `BraveBookMaker` (Pagemaster). Local storage remains `%APPDATA%\com.pagemaster.studio\pagemaster.db` so existing books are preserved.
 
 **A local-first children's picture-book studio for Windows x64 (Version 2.0-B).** Authors bring their own human-written stories, illustrations, and read-aloud narration recordings (or generate optional offline narration using built-in Windows voices), compose spreads in a live WYSIWYG storyboard, customize cloth-bound or illustrated covers, choose book trim sizes, export print-ready PDFs, EPUB 3 eBooks, and lossless `.pagemaster` backups, and read offline through either an animated CSS/SVG spine shelf or an accessible layout-aware audiobook reader.
 
 No account, no GPU required, no network calls, and no cloud uploads.
+
+See [ROADMAP.md](ROADMAP.md) for shipped slices and future milestones.
 
 ## Features (`pagemaster/release1`)
 
