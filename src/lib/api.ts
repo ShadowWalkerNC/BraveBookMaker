@@ -3,6 +3,7 @@ import type {
   Book,
   BookWithPages,
   NewBookInput,
+  OfflineVoice,
   Page,
   SavePageInput,
   UpdateBookInput,
@@ -75,6 +76,19 @@ export async function removePageAudio(id: string, pageId: string): Promise<Page>
 
 export async function readPageAudio(id: string, pageId: string): Promise<string | null> {
   return invoke<string | null>("read_page_audio", { id, pageId });
+}
+
+export async function listOfflineVoices(): Promise<OfflineVoice[]> {
+  return invoke<OfflineVoice[]>("list_offline_voices");
+}
+
+export async function generatePageTts(
+  id: string,
+  pageId: string,
+  voice: string | null = null,
+  rate = 0,
+): Promise<Page> {
+  return invoke<Page>("generate_page_tts", { id, pageId, voice, rate });
 }
 
 export async function addPage(id: string): Promise<BookWithPages> {

@@ -28,6 +28,8 @@ vi.mock("../api", () => ({
   savePageAudioBytes: vi.fn(),
   removePageAudio: vi.fn(),
   readPageAudio: vi.fn(),
+  listOfflineVoices: vi.fn(),
+  generatePageTts: vi.fn(),
   addPage: vi.fn(),
   deletePage: vi.fn(),
   reorderPage: vi.fn(),
@@ -108,6 +110,7 @@ beforeEach(() => {
   mockedApi.readCoverImage.mockResolvedValue(null);
   mockedApi.readPageImage.mockResolvedValue(null);
   mockedApi.readPageAudio.mockResolvedValue(null);
+  mockedApi.listOfflineVoices.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -359,6 +362,45 @@ describe("Storyboard", () => {
       flushSync();
       expect(mockedApi.removePageAudio).toHaveBeenCalledWith("book-1", "page-1");
       expect(host.querySelector(".narration-bar audio")).toBeNull();
+    });
+  });
+
+  it("generates offline narration audio via selected Windows voice", async () => {
+    const pages = makePages(4);
+    mockedApi.listOfflineVoices.mockResolvedValue([
+      { name: "Microsoft David Desktop", culture: "en-US", gender: "Male" },
+      { name: "Microsoft Zira Desktop", culture: "en-US", gender: "Female" },
+    ]);
+    mockedApi.generatePageTts.mockResolvedValue({ ...pages[0], audio_file: "p1-audio.wav" });
+    mockedApi.readPageAudio.mockResolvedValue("data:audio/wav;base64,UklGRg==");
+
+    const { host } = await mountStoryboard({ book: makeBook(), pages });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.querySelector('select[aria-label="Offline voice"]')).not.toBeNull();
+    });
+
+    const voiceSelect = host.querySelector('select[aria-label="Offline voice"]') as HTMLSelectElement;
+    voiceSelect.value = "Microsoft Zira Desktop";
+    voiceSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    flushSync();
+
+    const genBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Generate Voice",
+    )!;
+    genBtn.click();
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(mockedApi.generatePageTts).toHaveBeenCalledWith(
+        "book-1",
+        "page-1",
+        "Microsoft Zira Desktop",
+        0,
+      );
+      expect(host.querySelector(".narration-bar audio")?.getAttribute("src")).toBe(
+        "data:audio/wav;base64,UklGRg==",
+      );
     });
   });
 

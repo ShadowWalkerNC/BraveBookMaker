@@ -7,7 +7,9 @@
     exportBackup,
     exportEpub,
     exportPdf,
+    generatePageTts,
     getBook,
+    listOfflineVoices,
     pickCoverImage,
     pickPageAudio,
     pickPageImage,
@@ -37,6 +39,7 @@
     type BookWithPages,
     type FontSize,
     type ImageFit,
+    type OfflineVoice,
     type Page,
     type PageLayout,
     type TextAlign,
@@ -93,6 +96,8 @@
   let imageAlt = $state("");
   let imageUri = $state<string | null>(null);
   let audioUri = $state<string | null>(null);
+  let offlineVoices = $state<OfflineVoice[]>([]);
+  let selectedVoice = $state<string>("");
   let isRecording = $state(false);
   let recordSeconds = $state(0);
   let audioBusy = $state(false);
@@ -253,6 +258,25 @@
   $effect(() => {
     return () => {
       stopRecording(true);
+    };
+  });
+
+  // Load installed offline Windows voices once for optional narration generation.
+  $effect(() => {
+    let active = true;
+    listOfflineVoices()
+      .then((voices) => {
+        if (!active) return;
+        offlineVoices = voices;
+        if (!selectedVoice && voices.length > 0) {
+          selectedVoice = voices[0].name;
+        }
+      })
+      .catch(() => {
+        if (active) offlineVoices = [];
+      });
+    return () => {
+      active = false;
     };
   });
 
@@ -727,6 +751,37 @@
       };
       audioUri = null;
       toastSuccess(`Removed narration audio from Page ${updated.position}.`);
+    } catch (e: unknown) {
+      toastError(e instanceof Error ? e.message : String(e));
+    } finally {
+      audioBusy = false;
+    }
+  }
+
+  async function handleGenerateVoice() {
+    if (!loaded || !selectedPage || busy || audioBusy || isRecording || isSample) return;
+    if (isDirty) {
+      toastError("Save your page text first before generating narration.");
+      return;
+    }
+    if (!selectedPage.text.trim()) {
+      toastError(`Page ${selectedPage.position} is empty. Write and save story text first.`);
+      return;
+    }
+    audioBusy = true;
+    try {
+      const updated = await generatePageTts(
+        loaded.book.id,
+        selectedPage.id,
+        selectedVoice || null,
+        0,
+      );
+      loaded = {
+        ...loaded,
+        pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
+      };
+      audioUri = await readPageAudio(loaded.book.id, updated.id);
+      toastSuccess(`Generated offline narration for Page ${updated.position}.`);
     } catch (e: unknown) {
       toastError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1289,6 +1344,26 @@
         >
           Import Audio
         </button>
+        {#if offlineVoices.length > 0}
+          <select
+            class="layout-select"
+            aria-label="Offline voice"
+            bind:value={selectedVoice}
+            disabled={busy || audioBusy || isRecording}
+          >
+            {#each offlineVoices as v (v.name)}
+              <option value={v.name}>{v.name.replace("Microsoft ", "").replace(" Desktop", "")}</option>
+            {/each}
+          </select>
+          <button
+            type="button"
+            class="btn btn-secondary btn-compact"
+            onclick={handleGenerateVoice}
+            disabled={busy || audioBusy || isRecording}
+          >
+            {audioBusy ? "Generating…" : "Generate Voice"}
+          </button>
+        {/if}
         {#if audioUri}
           <audio controls src={audioUri} aria-label="Page narration preview"></audio>
           <button

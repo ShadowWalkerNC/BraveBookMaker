@@ -1,6 +1,6 @@
 # Pagemaster
 
-**A local-first children's picture-book studio for Windows x64 (Version 2.0-A).** Authors bring their own human-written stories, illustrations, and read-aloud narration recordings, compose spreads in a live WYSIWYG storyboard, customize cloth-bound or illustrated covers, choose book trim sizes, export print-ready PDFs, EPUB 3 eBooks, and lossless `.pagemaster` backups, and read offline through either an animated CSS/SVG spine shelf or an accessible layout-aware audiobook reader.
+**A local-first children's picture-book studio for Windows x64 (Version 2.0-B).** Authors bring their own human-written stories, illustrations, and read-aloud narration recordings (or generate optional offline narration using built-in Windows voices), compose spreads in a live WYSIWYG storyboard, customize cloth-bound or illustrated covers, choose book trim sizes, export print-ready PDFs, EPUB 3 eBooks, and lossless `.pagemaster` backups, and read offline through either an animated CSS/SVG spine shelf or an accessible layout-aware audiobook reader.
 
 No account, no GPU required, no network calls, and no cloud uploads.
 
@@ -12,7 +12,7 @@ No account, no GPU required, no network calls, and no cloud uploads.
   - Live `contenteditable` **WYSIWYG editor** (`# Heading`, `**bold**`, `*italic*`, alignment, and font size `sm`/`md`/`lg`) built via safe DOM nodes (zero `{@html}`, plain-text paste, zero raw markdown tokens shown while editing), with **per-page Undo/Redo** (50-entry stack, toolbar buttons, `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`).
   - Choose from **4 per-page layouts** (`Art Top`, `Side-by-Side`, `Full-Bleed`, `Text Only`) updating the live spread immediately.
   - Attach magic-byte validated PNG/JPG/WebP page illustrations (`<= 10 MiB` each) with alt text and a **Fit / Fill** (`contain` / `cover`) toggle, add/delete/reorder pages while preserving persistent page UUIDs, and guard unsaved drafts on navigation and OS window close.
-  - **Offline Read-Aloud Narration (per page):** Record directly via native `MediaRecorder` (with live timer & graceful mic-unavailable fallback) or import local WAV, MP3, OGG, M4A, or WebM audio (`<= 15 MiB`, magic-byte validated) with inline preview and removal.
+  - **Offline Read-Aloud Narration (per page):** Record directly via native `MediaRecorder` (with live timer & graceful mic-unavailable fallback), import local WAV, MP3, OGG, M4A, or WebM audio (`<= 15 MiB`, magic-byte validated), or generate offline WAV narration via installed Windows voices (`System.Speech`) with inline preview and removal.
 - **Portable `.pagemaster` Backup, PDF & EPUB 3 Export:**
   - **Lossless `.pagemaster` v2 ZIP backup:** Bundles `manifest.json` (book metadata, trim, cover settings, ordered pages, layouts, image fit, formatting) plus `assets/cover.<ext>`, `assets/<page_uuid>.<ext>`, and `assets/<page_uuid>-audio.<ext>`. Import auto-detects `.pagemaster` ZIPs and legacy v1 `.json` publications, validates magic-byte images & audio, rejects duplicate entries/traversal/zip-bombs (`150 MiB` cumulative cap, `196` max entries), and remaps colliding IDs cleanly.
   - **PDF (`576×576`, `612×792`, or `432×648 pt`):** Real PDF 1.4 export matching the selected trim size, with `flate2`-compressed cover and page illustrations (center-cropped for `cover`/Fill), cloth cover accent, and all 4 page layouts.

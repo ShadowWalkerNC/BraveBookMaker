@@ -1,10 +1,34 @@
-# CURRENT_HANDOFF.md — Pagemaster Version 2.0-A (Offline Read-Aloud Audiobook Studio)
+# CURRENT_HANDOFF.md — Pagemaster Version 2.0-B (Offline Voice Synthesis & Branded `PM` Icon)
 
-Branch: `pagemaster/release1` (stacked on v1.6 commit `3f449e7`, v1.5 commit `bf37868`, v1.0 commit `42edde8`, PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, and PR #1 `6ab1c29`; `main` untouched).
-Gate: one reviewed PR per slice; never merge without Nate. Nothing pushed or merged.
+Branch: `pagemaster/release1` (pushed to `origin/pagemaster/release1`; stacked on v2.0-A commit `1e50782`, v1.6 commit `3f449e7`, v1.5 commit `bf37868`, v1.0 commit `42edde8`, PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, and PR #1 `6ab1c29`; `main` untouched).
+Gate: one reviewed PR per slice; never merge without Nate.
 License: Dual-licensed **`MIT OR Apache-2.0`** (`LICENSE-MIT`, `LICENSE-APACHE`; notices in `THIRD_PARTY_NOTICES.md`).
 
-## Verification — Version 2.0-A (Windows x64, 2026-12-22)
+## Verification — Version 2.0-B (Windows x64, 2026-12-22)
+
+- **Offline boundary:** `capabilities/default.json` `permissions: []`, strict CSP (`media-src 'self' data:;`, zero remote hosts), `0` `{@html}` hits, `0` forbidden network crates, `0` new Cargo/npm dependencies.
+- **Rust (`src-tauri`):**
+  - `cargo test --offline`: **29/29 pass**, 0 warnings (adds `story_to_spoken_text_strips_markdown`, `list_offline_voices_returns_windows_voices`, and `synthesizes_valid_wav_offline`).
+  - `cargo build --release --offline` (`custom-protocol` enabled): exit 0 (`1m 49s`), `src-tauri\target\release\pagemaster.exe` (`14,184,448` B, SHA-256 `85CE44F0D2F5F829805F1C7D99658A2B67C38CA4C1A9485FB9C88F762F9192CE`).
+- **Frontend:**
+  - `npm test` (`vitest run`): **10/10 files, 54/54 tests pass** (adds `listOfflineVoices` / `generatePageTts` API tests and Storyboard `Generate Voice` test).
+  - `npm run check` (`svelte-check`): **0 errors, 0 warnings**.
+  - `npm run build` (`vite build`): exit 0 (`4.99s`, `131` modules).
+- **Live Windows screenshot verification (`.qa/v20b_builder.png`, no new books added, exited cleanly):**
+  - New terracotta **`PM`** icon renders crisply in the Windows titlebar, replacing the legacy `"BB"` icon.
+  - **Read-Aloud Narration (Page 1)** bar displays `● Record`, `Import Audio`, `David ▾` (installed offline Windows voice), `Generate Voice`, and local-only hint on a single clean row above the page dock with zero overlap.
+
+## What Was Added in Version 2.0-B
+
+- **Offline Windows SAPI Voice Synthesis (`src-tauri/src/tts.rs`, `src-tauri/src/lib.rs`):** Queries installed enabled `System.Speech.Synthesis.SpeechSynthesizer` voices (`list_offline_voices`) and synthesizes canonical story text (`story_to_spoken_text` stripping `#`/`**`/`*` markers) to WAV (`generate_page_tts`) using hidden PowerShell (`CREATE_NO_WINDOW`), UTF-8 temp file + environment variables (zero shell interpolation of user text), `validate_audio_bytes()` verification, and unconditional temp cleanup.
+- **Storyboard Voice Picker (`src/lib/types.ts`, `src/lib/api.ts`, `src/lib/components/Storyboard.svelte`):** Displays installed offline voices `<select>` and `Generate Voice` button inside `.narration-bar` (blocks with a clear toast if unsaved edits or blank text).
+- **Branded `PM` Icon Set (`src-tauri/icons/`):** Regenerated all desktop/app/store icon assets via `npx tauri icon` from a terracotta `#9c4a1f` rounded square with bold `#fffdf8` `"PM"` monogram.
+
+## Remaining for Future Milestones
+
+- Optional neural offline TTS (Piper/Kokoro ONNX), optional BYO-key art/narration via Windows Credential Manager with explicit per-call consent, Three.js 3D shelf, Windows code-signing certificate (NSIS/MSIX), and embedded Unicode TTF font subsetting in PDF export.
+
+## Verification — Version 2.0-A (Historical, commit `1e50782`, 2026-12-22)
 
 - **Offline boundary:**
   - `src-tauri/capabilities/default.json`: `permissions` is `[]`.

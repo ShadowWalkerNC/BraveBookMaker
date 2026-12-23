@@ -67,6 +67,12 @@ export interface Page {
   audio_file: string | null;
 }
 
+export interface OfflineVoice {
+  name: string;
+  culture: string;
+  gender: string;
+}
+
 export interface BookWithPages {
   book: Book;
   pages: Page[];

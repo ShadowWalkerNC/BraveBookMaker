@@ -5,6 +5,7 @@ mod export_pdf;
 mod models;
 mod publication;
 mod richtext;
+mod tts;
 
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use db::{Database, db_path};
@@ -262,6 +263,52 @@ async fn read_page_audio(
 ) -> Result<Option<String>, String> {
     let db = state.inner().clone();
     run_blocking(move || db.read_page_audio_data_uri(&id, &page_id)).await
+}
+
+#[tauri::command]
+async fn list_offline_voices() -> Result<Vec<tts::OfflineVoice>, String> {
+    run_blocking(tts::list_offline_voices).await
+}
+
+#[tauri::command]
+async fn generate_page_tts(
+    state: State<'_, Database>,
+    id: String,
+    page_id: String,
+    voice: Option<String>,
+    rate: Option<i32>,
+) -> Result<Page, String> {
+    let db = state.inner().clone();
+    run_blocking(move || {
+        let book = db.get_book(&id)?;
+        if book.book.is_sample {
+            return Err("The sample book is read-only.".into());
+        }
+        let page = book
+            .pages
+            .iter()
+            .find(|p| p.id == page_id)
+            .ok_or_else(|| "Page not found.".to_string())?;
+        if publication::blank(&page.text) {
+            return Err("This page is empty. Save story text before generating narration.".into());
+        }
+        let temp_wav =
+            std::env::temp_dir().join(format!("pagemaster-tts-out-{}.wav", uuid::Uuid::new_v4()));
+        let synth_res = tts::synthesize_to_wav(
+            &page.text,
+            voice.as_deref(),
+            rate.unwrap_or(0),
+            &temp_wav,
+        );
+        if let Err(e) = synth_res {
+            let _ = std::fs::remove_file(&temp_wav);
+            return Err(e);
+        }
+        let saved = db.set_page_audio(&id, &page_id, &temp_wav);
+        let _ = std::fs::remove_file(&temp_wav);
+        saved
+    })
+    .await
 }
 
 #[tauri::command]
@@ -572,6 +619,8 @@ pub fn run() {
             save_page_audio_bytes,
             remove_page_audio,
             read_page_audio,
+            list_offline_voices,
+            generate_page_tts,
             add_page,
             delete_page,
             reorder_page,

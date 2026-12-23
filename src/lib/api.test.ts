@@ -10,10 +10,12 @@ import {
   exportEpub,
   exportPdf,
   exportPublication,
+  generatePageTts,
   getBook,
   importBackup,
   importPublication,
   listBooks,
+  listOfflineVoices,
   pickCoverImage,
   pickPageAudio,
   pickPageImage,
@@ -141,6 +143,17 @@ describe("api commands", () => {
 
     await readPageAudio("b1", "p1");
     expect(mockedInvoke).toHaveBeenLastCalledWith("read_page_audio", { id: "b1", pageId: "p1" });
+
+    await listOfflineVoices();
+    expect(mockedInvoke).toHaveBeenLastCalledWith("list_offline_voices");
+
+    await generatePageTts("b1", "p1", "Microsoft Zira Desktop", 0);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("generate_page_tts", {
+      id: "b1",
+      pageId: "p1",
+      voice: "Microsoft Zira Desktop",
+      rate: 0,
+    });
   });
 
   it("storyboard page commands pass expected args", async () => {
