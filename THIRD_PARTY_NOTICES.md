@@ -39,6 +39,7 @@ This file lists the direct Rust and JavaScript/TypeScript packages used to build
 | --- | --- | --- | --- |
 | `@tauri-apps/api` | 2.13.0 | `Apache-2.0 OR MIT` | Frontend IPC bindings |
 | `svelte` | 5.61.0 | `MIT` | UI framework (compiled into `dist/`) |
+| `three` | 0.188.0 | `MIT` | Optional 3D interactive bookshelf & page-flip reader (zero network) |
 
 ### Frontend Build & Test DevDependencies (not shipped)
 
@@ -47,6 +48,7 @@ This file lists the direct Rust and JavaScript/TypeScript packages used to build
 | `@sveltejs/vite-plugin-svelte` | 5.1.1 | `MIT` |
 | `@tauri-apps/cli` | 2.13.1 | `Apache-2.0 OR MIT` |
 | `@types/node` | 26.6.12 | `MIT` |
+| `@types/three` | 0.188.0 | `MIT` |
 | `jsdom` | 25.0.1 | `MIT` |
 | `svelte-check` | 4.8.0 | `MIT` |
 | `typescript` | 5.6.3 | `Apache-2.0` |

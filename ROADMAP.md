@@ -20,10 +20,16 @@ See [README.md](README.md) for the current feature set and build instructions.
 - **v1.6 (`3f449e7`) Layout & ergonomics polish:** window sizing/centering (`1100×620`), builder scrolling fixes, two-column New Book form, `Size`/`Align` toolbar captions, top-right toasts, single-line trim label.
 - **v2.0-A (`1e50782`) Read-aloud audio:** schema `PRAGMA user_version = 3`, per-page `audio_file` storage with magic-byte validation (`<= 15 MiB`), record/import/remove audio, `.pagemaster` audio backup (`150 MiB` / `196` entries), reader Auto-turn pages, `SpineShelf` progress-row clipping fix.
 - **v2.0-B (`7a933a4`) Offline voice synthesis & icon:** offline Windows SAPI voice listing and WAV synthesis (`System.Speech`), Storyboard voice picker + `Generate Voice`, terracotta `PM` icon set.
+- **v2.0-C (Stage 1 — Three.js 3D Shelf & Page-Flip Reader):** `three` (`0.188.0`, MIT) `Shelf3D.svelte` (3D wooden shelf, cloth/illustrated book pull-out animation, Raycaster hover/click/double-click, keyboard picker) and `Reader3D.svelte` (animated center-pivoted 3D page-flip spread + Read-Aloud Audio Bar + Auto-turn pages), with automatic fallback to `SpineShelf` / `FlatReader` when WebGL is unavailable or `prefers-reduced-motion` is enabled.
 
-## Next — v2.0-C & Public Distribution
+## Multi-Platform Roadmap (Stages 2–4)
 
-- **3D bookshelf:** Three.js WebGL shelf consuming the same publication data; CSS/SVG spine shelf remains the accessible fallback (`prefers-reduced-motion` safe).
+- **Stage 2 — v2.1 Android App (`/android-cli` + Tauri 2 Android):** Reuse shared Rust SQLite + `.pagemaster` + PDF/EPUB + Svelte + Three.js codebase via `npx tauri android init`; manage SDK/NDK/emulator/QA with Google `android` CLI; platform-gated audio recording/import (`tts.rs` already `#[cfg(windows)]`-gated).
+- **Stage 3 — v2.2 iOS Wrapper (`/xtool` on WSL2):** Thin SwiftPM SwiftUI `WKWebView` app built via `xtool` bundling the exact static Svelte `dist/` + Three.js 3D shelf/reader with a Swift local `.pagemaster` file/ZIP bridge (requires Apple Developer auth + Darwin SDK).
+- **Stage 4 — v3.0 Separate User Web Server:** Standalone Rust **Axum** (or Cloudflare Workers) service outside the offline client serving the web reader + strictly opt-in `.pagemaster` publish/library API (zero automatic cloud transfers, no child photos/likeness uploads).
+
+## Additional Polish & Deferred Milestones
+
 - **Neural offline narration:** optional offline local TTS (e.g., Piper / Kokoro ONNX).
 - **Optional BYO keys:** user-supplied keys for art or narration only, stored in Windows Credential Manager with explicit per-call consent; no automatic cloud transfers, no child photos/likeness uploads.
 - **Distribution:** Windows code-signing certificate for NSIS/MSIX installers.
@@ -31,7 +37,6 @@ See [README.md](README.md) for the current feature set and build instructions.
 
 ## Future
 
-- **v3.0 — Digital library & publishing:** free public digital library and intentional publishing (strictly opt-in, never automatic).
 - **v4.0 — Print & education:** print-on-demand (KDP/Lulu, bleed/CMYK), optional paid downloads, revenue sharing, and isolated educational exercise runner.
 
 ## Non-goals

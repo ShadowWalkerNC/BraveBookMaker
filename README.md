@@ -2,7 +2,7 @@
 
 > Previously `BraveBookMaker` (Pagemaster). Local storage remains `%APPDATA%\com.pagemaster.studio\pagemaster.db` so existing books are preserved.
 
-**A local-first children's picture-book studio for Windows x64 (Version 2.0-B).** Authors bring their own human-written stories, illustrations, and read-aloud narration recordings (or generate optional offline narration using built-in Windows voices), compose spreads in a live WYSIWYG storyboard, customize cloth-bound or illustrated covers, choose book trim sizes, export print-ready PDFs, EPUB 3 eBooks, and lossless `.pagemaster` backups, and read offline through either an animated CSS/SVG spine shelf or an accessible layout-aware audiobook reader.
+**A local-first children's picture-book studio for Windows x64 (Version 2.0-C).** Authors bring their own human-written stories, illustrations, and read-aloud narration recordings (or generate optional offline narration using built-in Windows voices), compose spreads in a live WYSIWYG storyboard, customize cloth-bound or illustrated covers, choose book trim sizes, export print-ready PDFs, EPUB 3 eBooks, and lossless `.pagemaster` backups, and read offline through an animated CSS/SVG spine shelf, an **interactive Three.js 3D bookshelf & 3D page-flip reader**, or the accessible layout-aware `FlatReader`.
 
 No account, no GPU required, no network calls, and no cloud uploads.
 
@@ -21,9 +21,9 @@ See [ROADMAP.md](ROADMAP.md) for shipped slices and future milestones.
   - **Lossless `.pagemaster` v2 ZIP backup:** Bundles `manifest.json` (book metadata, trim, cover settings, ordered pages, layouts, image fit, formatting) plus `assets/cover.<ext>`, `assets/<page_uuid>.<ext>`, and `assets/<page_uuid>-audio.<ext>`. Import auto-detects `.pagemaster` ZIPs and legacy v1 `.json` publications, validates magic-byte images & audio, rejects duplicate entries/traversal/zip-bombs (`150 MiB` cumulative cap, `196` max entries), and remaps colliding IDs cleanly.
   - **PDF (`576×576`, `612×792`, or `432×648 pt`):** Real PDF 1.4 export matching the selected trim size, with `flate2`-compressed cover and page illustrations (center-cropped for `cover`/Fill), cloth cover accent, and all 4 page layouts.
   - **EPUB 3:** Valid EPUB 3 package with `OEBPS/cover.xhtml`, `properties="cover-image"`, layout-aware XHTML/CSS (`layout-*`), `fit-contain` / `fit-cover` image sizing, and `text-only` illustration suppression.
-- **Cover Showcase & Layout-Aware Reader:**
-  - **Spine shelf** and **Accessible list** cards show cover thumbnails or cloth-bound covers (`cover_color`) alongside completion progress bars.
-  - **`FlatReader`** opens on **Cover Page (Page 0)** and renders every story spread with its saved layout, formatting, illustration, and **Read-Aloud Audio Bar** (Play/Pause, `<audio controls>`, **Auto-turn pages** toggle, `ArrowLeft`/`ArrowRight`/`Esc`, touch swipe).
+- **Cover Showcase, 3D Bookshelf & Layout-Aware Reader:**
+  - **Bookshelf (CSS Spine)**, **3D Shelf (Three.js WebGL)** with book pull-out animation, hover/click/double-click selection, and keyboard picker pills, and **Grid** cards show cover thumbnails or cloth-bound covers (`cover_color`) alongside completion progress bars.
+  - **`Reader`** toggles seamlessly between **`FlatReader`** (accessible flat spread) and **`Reader3D`** (animated Three.js 3D page-flip spread). Both open on **Cover Page (Page 0)**, include the **Read-Aloud Audio Bar** (Play/Pause, `<audio controls>`, **Auto-turn pages** toggle), and support `ArrowLeft`/`ArrowRight`/`Esc`. Automatic fallback to accessible 2D views when WebGL is unavailable or `prefers-reduced-motion` is enabled.
 - **Accessibility contract:** `18px` body text, `48px` primary actions and inputs, visible `:focus-visible` outlines, skip link, keyboard operability, `200%` zoom reflow under `40rem`, and `prefers-reduced-motion` support.
 - **Strict offline boundary & human authorship:** `src-tauri/capabilities/default.json` grants `permissions: []`, `src-tauri/tauri.conf.json` enforces strict CSP (`default-src 'self'`), CI/cargo checks enforce zero network crates, and zero AI story, script, or curriculum writing is included.
 

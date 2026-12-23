@@ -3,6 +3,7 @@
   import { toPublication } from "../publication";
   import type { BookWithPages } from "../types";
   import FlatReader from "./FlatReader.svelte";
+  import Reader3D from "./Reader3D.svelte";
 
   interface Props {
     bookId: string;
@@ -14,6 +15,7 @@
 
   let loaded = $state<BookWithPages | null>(null);
   let error = $state<string | null>(null);
+  let readerMode = $state<"flat" | "3d">("flat");
 
   $effect(() => {
     let active = true;
@@ -47,5 +49,34 @@
 {:else if !publication}
   <p>Opening your book&hellip;</p>
 {:else}
-  <FlatReader {publication} {onBack} onEdit={canEdit ? onEdit : undefined} />
+  <div class="reader-mode-bar view-toggle" role="group" aria-label="Reader display mode">
+    <button
+      type="button"
+      class="btn btn-secondary btn-compact"
+      class:is-pressed={readerMode === "flat"}
+      aria-pressed={readerMode === "flat"}
+      onclick={() => (readerMode = "flat")}
+    >
+      Flat Reader
+    </button>
+    <button
+      type="button"
+      class="btn btn-secondary btn-compact"
+      class:is-pressed={readerMode === "3d"}
+      aria-pressed={readerMode === "3d"}
+      onclick={() => (readerMode = "3d")}
+    >
+      3D Page-Flip
+    </button>
+  </div>
+  {#if readerMode === "3d"}
+    <Reader3D
+      {publication}
+      {onBack}
+      onEdit={canEdit ? onEdit : undefined}
+      onSwitchFlat={() => (readerMode = "flat")}
+    />
+  {:else}
+    <FlatReader {publication} {onBack} onEdit={canEdit ? onEdit : undefined} />
+  {/if}
 {/if}

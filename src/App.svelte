@@ -13,7 +13,7 @@
     | { name: "new" };
 
   let view = $state<View>({ name: "shelf" });
-  let viewMode = $state<"spine" | "list">("spine");
+  let viewMode = $state<"spine" | "3d" | "list">("spine");
   let shelfKey = $state(0);
 
   function openBook(book: Book) {

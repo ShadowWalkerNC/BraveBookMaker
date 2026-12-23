@@ -10,11 +10,12 @@
   import { toastError, toastSuccess } from "../toast.svelte";
   import { trimLabel, type Book } from "../types";
   import BookCard from "./BookCard.svelte";
+  import Shelf3D from "./Shelf3D.svelte";
   import SpineShelf from "./SpineShelf.svelte";
 
   interface Props {
-    viewMode: "spine" | "list";
-    onViewModeChange: (mode: "spine" | "list") => void;
+    viewMode: "spine" | "3d" | "list";
+    onViewModeChange: (mode: "spine" | "3d" | "list") => void;
     onOpen: (book: Book) => void;
     onEdit: (book: Book) => void;
     onNew: () => void;
@@ -167,6 +168,15 @@
       <button
         type="button"
         class="btn btn-secondary"
+        class:is-pressed={viewMode === "3d"}
+        aria-pressed={viewMode === "3d"}
+        onclick={() => onViewModeChange("3d")}
+      >
+        3D Shelf
+      </button>
+      <button
+        type="button"
+        class="btn btn-secondary"
         class:is-pressed={viewMode === "list"}
         aria-pressed={viewMode === "list"}
         onclick={() => onViewModeChange("list")}
@@ -206,6 +216,18 @@
   </div>
 {:else if viewMode === "spine"}
   <SpineShelf
+    {books}
+    {coverUris}
+    {deletingId}
+    {exportingId}
+    {onOpen}
+    {onEdit}
+    onExportPdf={(book) => handleQuickExport(book, "pdf")}
+    onExportEpub={(book) => handleQuickExport(book, "epub")}
+    onDelete={handleDelete}
+  />
+{:else if viewMode === "3d"}
+  <Shelf3D
     {books}
     {coverUris}
     {deletingId}

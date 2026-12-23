@@ -1,10 +1,28 @@
-# CURRENT_HANDOFF.md — Pagemaster Version 2.0-B (Offline Voice Synthesis & Branded `PM` Icon)
+# CURRENT_HANDOFF.md — PageMasterStudio Version 2.0-C (Three.js 3D Shelf & Page-Flip Reader)
 
-Branch: `pagemaster/release1` (pushed to `origin/pagemaster/release1`; stacked on v2.0-A commit `1e50782`, v1.6 commit `3f449e7`, v1.5 commit `bf37868`, v1.0 commit `42edde8`, PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, and PR #1 `6ab1c29`; `main` untouched).
+Branch: `pagemaster/release1` (pushed to `origin/pagemaster/release1` at `https://github.com/ShadowWalkerNC/PageMasterStudio.git`; stacked on docs commit `81155a1`, v2.0-B `7a933a4`, v2.0-A `1e50782`, v1.6 `3f449e7`, v1.5 `bf37868`, v1.0 `42edde8`; `main` untouched).
 Gate: one reviewed PR per slice; never merge without Nate.
 License: Dual-licensed **`MIT OR Apache-2.0`** (`LICENSE-MIT`, `LICENSE-APACHE`; notices in `THIRD_PARTY_NOTICES.md`).
 
-## Verification — Version 2.0-B (Windows x64, 2026-12-22)
+## Verification — Version 2.0-C (Stage 1 of Multi-Platform Plan, 2026-12-22)
+
+- **Dependencies added:** `three@0.188.0` (`MIT`) and `@types/three@0.188.0` (`MIT`) — recorded in `THIRD_PARTY_NOTICES.md`. Zero Rust dependencies added.
+- **Offline boundary:** `capabilities/default.json` `permissions: []`, strict CSP (`media-src 'self' data:;`, zero remote hosts), `0` `{@html}` hits, `0` forbidden network crates.
+- **Frontend:**
+  - `npm test` (`vitest run`): **11/11 files, 56/56 tests pass** (adds `Three3D.test.ts` verifying graceful fallback to `SpineShelf` / `FlatReader` when WebGL is unavailable).
+  - `npm run check` (`svelte-check`): **0 errors, 0 warnings**.
+  - `npm run build` (`vite build`): exit 0 (`2.48s`, `136` modules transformed; note Rollup >500 kB chunk warning from bundled Three.js).
+- **Rust (`src-tauri`):**
+  - `cargo test --offline`: **29/29 pass**, 0 warnings.
+  - `cargo build --release --offline` (`custom-protocol` enabled): exit 0 (`1m 07s`), `src-tauri\target\release\pagemaster.exe` (`14,309,888` B, SHA-256 `628FC878D98211ACED4A381A0654B070E7BADB0CED0A66B295B3B78C3957423C`).
+- **Live WebView2 WebGL verification:**
+  - Attempted Muse CLI QA (`muse exec --trust-workspace --effort medium`); it produced no output or `.qa/v20c*` files after 3m17s and was cancelled. Completed direct DPI-aware PowerShell screenshot QA instead (`HasExited=False`, `Responding=True`, `Title='Pagemaster'`, exited cleanly via `CloseMainWindow()`).
+  - `.qa/v20c_lib.png`: Branded `PM` titlebar icon and clean `Bookshelf | 3D Shelf | Grid | Import Backup | + New Book` toolbar.
+  - `.qa/v20c_shelf3d.png`: Real Three.js WebGL bookshelf renders wooden plank, 4 3D cloth hardcover books, `test` pulled forward and rotated to show front cover (`test / by nate`), keyboard selector pills underneath.
+  - `.qa/v20c_reader3d.png` & `.qa/v20c_reader3d_p1.png`: Real Three.js 3D open-book spread renders cover on right, flips smoothly on `ArrowRight` to put cover on left and Page 1 (`test`, page `1`) on right.
+- **Minor UI note:** In `Reader3D`, the `Flat Reader` button appears both in the top mode toggle bar and inside `Reader3D`'s toolbar (safe to remove the duplicate in a future slice).
+
+## Verification — Version 2.0-B (Historical, commit `7a933a4`, 2026-12-22)
 
 - **Offline boundary:** `capabilities/default.json` `permissions: []`, strict CSP (`media-src 'self' data:;`, zero remote hosts), `0` `{@html}` hits, `0` forbidden network crates, `0` new Cargo/npm dependencies.
 - **Rust (`src-tauri`):**
