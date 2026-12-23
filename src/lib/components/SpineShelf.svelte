@@ -117,7 +117,7 @@
         {/if}
       </div>
       <p class="byline">
-        by {book.author} &middot; Ages {book.age_band} &middot; {book.page_count} pages &middot; {trimLabel(book.trim)}
+        by {book.author} &middot; Ages {book.age_band} &middot; {book.page_count} pages &middot; <span class="nowrap">{trimLabel(book.trim)}</span>
       </p>
       <div class="book-progress-row">
         <div

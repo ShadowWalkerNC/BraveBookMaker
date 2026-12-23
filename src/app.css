@@ -1596,7 +1596,7 @@ body {
 .toast-region {
   position: fixed;
   right: 1rem;
-  bottom: 1rem;
+  top: 5.5rem;
   z-index: 200;
   display: flex;
   flex-direction: column;
@@ -1649,8 +1649,69 @@ body {
   border-radius: 6px;
 }
 
+/* v1.6 layout pass */
+.nowrap {
+  white-space: nowrap;
+}
+
+.builder-shell {
+  overflow-y: auto;
+}
+
+.builder-spread {
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+.builder-spread.layout-art-top {
+  grid-template-rows: auto minmax(14rem, 1fr);
+}
+
+.art-pane {
+  overflow: visible;
+}
+
+.text-pane {
+  min-height: 14rem;
+  overflow: visible;
+}
+
+.wysiwyg-editor {
+  min-height: 7rem;
+}
+
+.tool-caption {
+  align-self: center;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-soft);
+  padding-right: 0.15rem;
+}
+
+.tool-btn-icon {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.book-form {
+  grid-template-columns: 1fr 1fr;
+  max-width: 56rem;
+  column-gap: 1.5rem;
+}
+
+.book-form .form-actions,
+.book-form .status {
+  grid-column: 1 / -1;
+}
+
 /* Reflow at 200% zoom / narrow viewports */
 @media (max-width: 40rem) {
+  .book-form {
+    grid-template-columns: 1fr;
+  }
+
   .app-shell.is-builder {
     height: auto;
     overflow: visible;

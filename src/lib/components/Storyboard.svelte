@@ -864,7 +864,7 @@
           <div class="tool-group" role="group" aria-label="History">
             <button
               type="button"
-              class="tool-btn"
+              class="tool-btn tool-btn-icon"
               onmousedown={(e) => e.preventDefault()}
               onclick={() => editorRef?.undo()}
               title="Undo (Ctrl+Z)"
@@ -875,7 +875,7 @@
             </button>
             <button
               type="button"
-              class="tool-btn"
+              class="tool-btn tool-btn-icon"
               onmousedown={(e) => e.preventDefault()}
               onclick={() => editorRef?.redo()}
               title="Redo (Ctrl+Y)"
@@ -929,6 +929,7 @@
           </div>
 
           <div class="tool-group" role="group" aria-label="Font size">
+            <span class="tool-caption" aria-hidden="true">Size</span>
             {#each ["sm", "md", "lg"] as size (size)}
               <button
                 type="button"
@@ -946,6 +947,7 @@
           </div>
 
           <div class="tool-group" role="group" aria-label="Text alignment">
+            <span class="tool-caption" aria-hidden="true">Align</span>
             {#each ["left", "center", "right"] as align (align)}
               <button
                 type="button"

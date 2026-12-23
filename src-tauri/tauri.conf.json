@@ -12,7 +12,8 @@
       {
         "title": "Pagemaster",
         "width": 1100,
-        "height": 750,
+        "height": 620,
+        "center": true,
         "minWidth": 480,
         "minHeight": 360
       }

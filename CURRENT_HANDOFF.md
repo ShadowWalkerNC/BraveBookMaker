@@ -1,10 +1,33 @@
-# CURRENT_HANDOFF.md — Pagemaster Version 1.5 (Software Polish)
+# CURRENT_HANDOFF.md — Pagemaster Version 1.6 (Layout & Ergonomics Polish)
 
-Branch: `pagemaster/release1` (stacked on v1.0 commit `42edde8`, PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, and PR #1 `6ab1c29`; `main` untouched).
+Branch: `pagemaster/release1` (stacked on v1.5 commit `bf37868`, v1.0 commit `42edde8`, PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, and PR #1 `6ab1c29`; `main` untouched).
 Gate: one reviewed PR per slice; never merge without Nate. Nothing pushed or merged.
 License: Dual-licensed **`MIT OR Apache-2.0`** (`LICENSE-MIT`, `LICENSE-APACHE`; notices in `THIRD_PARTY_NOTICES.md`).
 
-## Verification — Version 1.5 Software Polish (Windows x64, 2026-12-22)
+## Verification — Version 1.6 Layout & Ergonomics Polish (Windows x64, 2026-12-22)
+
+- Fixes applied (`src-tauri/tauri.conf.json`, `src/app.css`, `src/lib/components/Storyboard.svelte`, `src/lib/components/SpineShelf.svelte`):
+  - **Window height & centering:** Default window set to `1100×620` with `"center": true` so at 150% DPI on 1920×1080 the full window (`1672×986` physical) clears the Windows taskbar.
+  - **Builder scrolling & zero overlap:** `.builder-shell` scrolls vertically; `.builder-spread` uses `flex: 1 0 auto; min-height: 0;` with `.builder-spread.layout-art-top { grid-template-rows: auto minmax(14rem, 1fr); }`; `.art-pane` and `.text-pane` use `overflow: visible` (`text-pane` `min-height: 14rem`, `.wysiwyg-editor` `min-height: 7rem`) so `Save page` / `Discard` always pushes `.builder-dock` cleanly below it.
+  - **Two-column Create New Book form:** `.book-form` uses a 2-column grid (collapsing to 1 column under `40rem`) so **Trim size** and **Create Book** fit above the fold without scrolling.
+  - **Toolbar clarity & Undo/Redo icons:** Added uppercase `Size` and `Align` captions in `Storyboard.svelte` and enlarged Undo/Redo glyphs (`.tool-btn-icon` `1.35rem`).
+  - **Toast placement:** Moved `.toast-region` to `top: 5.5rem; right: 1rem;` so the taskbar cannot overlap notifications.
+  - **Library trim wrapping:** Wrapped `trimLabel(book.trim)` in `<span class="nowrap">` inside `SpineShelf.svelte` so `"Square 8×8 in"` stays on one line.
+- `npm test` (`vitest run`): **10/10 files, 51/51 tests pass**.
+- `npm run check` (`svelte-check`): **0 errors, 0 warnings**.
+- `npm run build` (`vite build`): exit 0 (`3.13s`, `131` modules).
+- `cargo build --manifest-path src-tauri/Cargo.toml --release --offline` (`custom-protocol` default feature): exit 0 (`2m 06s`), `src-tauri\target\release\pagemaster.exe` (`13,798,400` B, SHA-256 `D60EC30CDF62E3090994DBE0DC439A306EFE4088A3CD5CBAF98D55A6C980B1AF`).
+- Live Windows screenshot verification (`.qa/v16_library.png`, `.qa/v16_library_low.png`, `.qa/t2_form.png`, `.qa/v16_builder_top.png`, `.qa/v16_builder_scrolled.png`; no new books added during re-check, app exited cleanly via `CloseMainWindow()`):
+  - Window clears the taskbar (`1672×986` at `124,16`).
+  - Create New Book fits all fields and `Create Book` / `Cancel` in two columns above the fold; toast appears cleanly top-right (`t3_builder.png`).
+  - Builder displays full illustration pane, alt text input, `SIZE` / `ALIGN` captions, enlarged Undo/Redo icons, generous multi-line editor, and zero overlap between `.text-pane` (`Up to date` + `Save page`) and `.builder-dock` (`Prev`, chips `1..9`, `Next`, `Move`, `+ Page`, `Delete`).
+  - `"Square 8×8 in"` renders on a single line in `SpineShelf` details.
+- Remaining minor notes:
+  - In `SpineShelf` details row (`v16_library_low.png`), `"12 / 12 written (100%)"` slightly clips next to `Open Builder` at default width (flex wrap/min-width tweak left for next slice).
+  - Earlier automated GUI QA runs created 3 temporary books (`Muse QA` ×2, `V16 QA`) in `%APPDATA%\com.pagemaster.studio\pagemaster.db` alongside Nate's intact `"test"` (`12/12`) book; they can be deleted from the shelf.
+  - Legacy `"BB"` titlebar/app icon files remain in `src-tauri/icons/`.
+
+## Verification — Version 1.5 Software Polish (Historical, commit `bf37868`, 2026-12-22)
 
 - Offline boundary & license check:
   - `src-tauri/capabilities/default.json`: `permissions` is `[]`.
