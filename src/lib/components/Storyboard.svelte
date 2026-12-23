@@ -24,12 +24,15 @@
     AGE_BANDS,
     COVER_COLORS,
     DEFAULT_COVER_COLOR,
+    FIXED_TRIM_ID,
     IMAGE_ALT_MAX_CHARS,
     PAGE_COUNT_MAX,
     PAGE_COUNT_MIN,
     PAGE_LAYOUTS,
+    TRIM_OPTIONS,
     type BookWithPages,
     type FontSize,
+    type ImageFit,
     type Page,
     type PageLayout,
     type TextAlign,
@@ -40,7 +43,7 @@
     validateUpdateBookInput,
     type UpdateBookErrors,
   } from "../validation";
-  import WysiwygEditor, { type FormatState } from "./WysiwygEditor.svelte";
+  import WysiwygEditor, { type FormatState, type HistoryState } from "./WysiwygEditor.svelte";
 
   interface Props {
     bookId: string;
@@ -82,9 +85,11 @@
   let textAlign = $state<TextAlign>("left");
   let fontSize = $state<FontSize>("md");
   let pageLayout = $state<PageLayout>("art-top");
+  let imageFit = $state<ImageFit>("contain");
   let imageAlt = $state("");
   let imageUri = $state<string | null>(null);
   let formatState = $state<FormatState>({ bold: false, italic: false, heading: false });
+  let historyState = $state<HistoryState>({ canUndo: false, canRedo: false });
 
   let fieldError = $state<string | null>(null);
   let altError = $state<string | null>(null);
@@ -101,6 +106,7 @@
   let bookTitle = $state("");
   let bookAuthor = $state("");
   let bookAgeBand = $state<string>(AGE_BANDS[1]);
+  let bookTrim = $state<string>(FIXED_TRIM_ID);
   let bookCoverColor = $state<string>(DEFAULT_COVER_COLOR);
   let bookCoverAlt = $state("");
   let coverUri = $state<string | null>(null);
@@ -113,10 +119,12 @@
     textAlign = page?.text_align ?? "left";
     fontSize = page?.font_size ?? "md";
     pageLayout = page?.layout ?? "art-top";
+    imageFit = page?.image_fit ?? "contain";
     imageAlt = page?.image_alt ?? "";
     fieldError = null;
     altError = null;
     formatState = { bold: false, italic: false, heading: false };
+    historyState = { canUndo: false, canRedo: false };
   }
 
   function clearJustSaved() {
@@ -174,6 +182,7 @@
         textAlign !== selectedPage.text_align ||
         fontSize !== selectedPage.font_size ||
         pageLayout !== selectedPage.layout ||
+        imageFit !== (selectedPage.image_fit ?? "contain") ||
         imageAlt !== selectedPage.image_alt),
   );
 
@@ -313,6 +322,7 @@
     bookTitle = loaded.book.title;
     bookAuthor = loaded.book.author;
     bookAgeBand = loaded.book.age_band;
+    bookTrim = loaded.book.trim || FIXED_TRIM_ID;
     bookCoverColor = loaded.book.cover_color || DEFAULT_COVER_COLOR;
     bookCoverAlt = loaded.book.cover_alt;
     coverErrors = {};
@@ -335,6 +345,7 @@
       title: bookTitle.trim(),
       author: bookAuthor.trim(),
       age_band: bookAgeBand,
+      trim: bookTrim,
       cover_color: bookCoverColor,
       cover_alt: bookCoverAlt.trim(),
     };
@@ -355,6 +366,7 @@
       bookTitle = updated.title;
       bookAuthor = updated.author;
       bookAgeBand = updated.age_band;
+      bookTrim = updated.trim;
       bookCoverColor = updated.cover_color;
       bookCoverAlt = updated.cover_alt;
       coverSaved = true;
@@ -438,6 +450,7 @@
         font_size: fontSize,
         layout: pageLayout,
         image_alt: imageAlt.trim(),
+        image_fit: imageFit,
       });
       const pages = loaded.pages.map((p) => (p.id === saved.id ? saved : p));
       const newWritten = pages.filter((p) => p.text.trim().length > 0).length;
@@ -449,6 +462,7 @@
       textAlign = saved.text_align;
       fontSize = saved.font_size;
       pageLayout = saved.layout;
+      imageFit = saved.image_fit ?? "contain";
       imageAlt = saved.image_alt;
       justSaved = true;
       if (saveResetTimer) clearTimeout(saveResetTimer);
@@ -777,6 +791,28 @@
               {imageUri ? "Replace" : "+ Add image"}
             </button>
             {#if imageUri}
+              <div class="view-toggle" role="group" aria-label="Image fit">
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-compact"
+                  class:is-pressed={imageFit === "contain"}
+                  aria-pressed={imageFit === "contain"}
+                  onclick={() => (imageFit = "contain")}
+                  disabled={busy}
+                >
+                  Fit
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-secondary btn-compact"
+                  class:is-pressed={imageFit === "cover"}
+                  aria-pressed={imageFit === "cover"}
+                  onclick={() => (imageFit = "cover")}
+                  disabled={busy}
+                >
+                  Fill
+                </button>
+              </div>
               <button
                 type="button"
                 class="btn btn-danger btn-compact"
@@ -791,7 +827,11 @@
 
         <div class="art-frame">
           {#if imageUri}
-            <img src={imageUri} alt={imageAlt || `Page ${selectedPage.position} illustration`} />
+            <img
+              src={imageUri}
+              class={imageFit === "cover" ? "fit-cover" : "fit-contain"}
+              alt={imageAlt || `Page ${selectedPage.position} illustration`}
+            />
           {:else}
             <button type="button" class="art-placeholder" onclick={handlePickImage} disabled={busy}>
               <span class="art-placeholder-title">Add an illustration</span>
@@ -821,6 +861,31 @@
       <!-- Formatted WYSIWYG Story Editor Panel -->
       <section class="spread-pane text-pane" aria-label="Page story editor">
         <div class="format-toolbar" role="toolbar" aria-label="Text formatting and layout">
+          <div class="tool-group" role="group" aria-label="History">
+            <button
+              type="button"
+              class="tool-btn"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => editorRef?.undo()}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              disabled={busy || !historyState.canUndo}
+            >
+              &#8630;
+            </button>
+            <button
+              type="button"
+              class="tool-btn"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => editorRef?.redo()}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+              disabled={busy || !historyState.canRedo}
+            >
+              &#8631;
+            </button>
+          </div>
+
           <div class="tool-group">
             <button
               type="button"
@@ -917,6 +982,7 @@
           <WysiwygEditor
             bind:this={editorRef}
             id="storyboard-draft"
+            pageId={selectedPage.id}
             value={draft}
             className={`align-${textAlign} size-${fontSize}`}
             invalid={fieldError !== null}
@@ -929,6 +995,7 @@
               if (fieldError && nextValue.trim()) fieldError = null;
             }}
             onFormatState={(state) => (formatState = state)}
+            onHistoryState={(state) => (historyState = state)}
           />
         </div>
 
@@ -1173,6 +1240,26 @@
                   <option value={band}>Ages {band}</option>
                 {/each}
               </select>
+            </div>
+
+            <div class="field">
+              <label for="cover-book-trim">Trim size</label>
+              <select
+                id="cover-book-trim"
+                bind:value={bookTrim}
+                disabled={coverBusy}
+                onchange={() => {
+                  coverSaved = false;
+                  if (coverErrors.trim) coverErrors = { ...coverErrors, trim: undefined };
+                }}
+              >
+                {#each TRIM_OPTIONS as opt (opt.id)}
+                  <option value={opt.id}>{opt.label}</option>
+                {/each}
+              </select>
+              {#if coverErrors.trim}
+                <p class="error" role="alert">{coverErrors.trim}</p>
+              {/if}
             </div>
 
             <div class="field">

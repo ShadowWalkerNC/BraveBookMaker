@@ -7,8 +7,14 @@
     heading: boolean;
   }
 
+  export interface HistoryState {
+    canUndo: boolean;
+    canRedo: boolean;
+  }
+
   interface Props {
     id?: string;
+    pageId?: string;
     value: string;
     className?: string;
     invalid?: boolean;
@@ -18,10 +24,12 @@
     ariaDescribedby?: string;
     onChange: (nextValue: string) => void;
     onFormatState?: (state: FormatState) => void;
+    onHistoryState?: (state: HistoryState) => void;
   }
 
   let {
     id = "storyboard-draft",
+    pageId = "",
     value,
     className = "",
     invalid = false,
@@ -31,12 +39,41 @@
     ariaDescribedby,
     onChange,
     onFormatState,
+    onHistoryState,
   }: Props = $props();
 
   let editorEl = $state<HTMLDivElement | null>(null);
   // Plain (non-reactive) tracker of the last serialized string rendered/emitted
   // so internal typing does not trigger a DOM re-render that resets the caret.
   let lastSyncedValue: string | null = null;
+  let lastPageId: string | null = null;
+  const MAX_HISTORY = 50;
+  let history: string[] = [];
+  let historyIndex = -1;
+
+  function emitHistoryState() {
+    onHistoryState?.({
+      canUndo: historyIndex > 0,
+      canRedo: historyIndex >= 0 && historyIndex < history.length - 1,
+    });
+  }
+
+  function resetHistory(initial: string) {
+    history = [initial];
+    historyIndex = 0;
+    emitHistoryState();
+  }
+
+  function pushHistory(next: string) {
+    if (historyIndex >= 0 && history[historyIndex] === next) return;
+    history = history.slice(0, historyIndex + 1);
+    history.push(next);
+    if (history.length > MAX_HISTORY) {
+      history.shift();
+    }
+    historyIndex = history.length - 1;
+    emitHistoryState();
+  }
 
   let isEmpty = $derived(!value.trim());
 
@@ -64,9 +101,17 @@
 
   $effect(() => {
     if (!editorEl) return;
+    if (pageId !== lastPageId) {
+      lastPageId = pageId;
+      renderDomFromValue(editorEl, value);
+      lastSyncedValue = value;
+      resetHistory(value);
+      return;
+    }
     if (value === lastSyncedValue) return;
     renderDomFromValue(editorEl, value);
     lastSyncedValue = value;
+    resetHistory(value);
   });
 
   function emitFromDom() {
@@ -74,6 +119,7 @@
     const next = serializeStoryDom(editorEl);
     lastSyncedValue = next;
     if (next !== value) {
+      pushHistory(next);
       onChange(next);
     }
     updateFormatState();
@@ -550,6 +596,45 @@
     emitFromDom();
   }
 
+  export function undo() {
+    if (!editorEl || disabled || historyIndex <= 0) return;
+    historyIndex -= 1;
+    const prev = history[historyIndex];
+    renderDomFromValue(editorEl, prev);
+    lastSyncedValue = prev;
+    editorEl.focus();
+    placeCaretAtEnd(editorEl.lastElementChild ?? editorEl);
+    onChange(prev);
+    updateFormatState();
+    emitHistoryState();
+  }
+
+  export function redo() {
+    if (!editorEl || disabled || historyIndex < 0 || historyIndex >= history.length - 1) return;
+    historyIndex += 1;
+    const next = history[historyIndex];
+    renderDomFromValue(editorEl, next);
+    lastSyncedValue = next;
+    editorEl.focus();
+    placeCaretAtEnd(editorEl.lastElementChild ?? editorEl);
+    onChange(next);
+    updateFormatState();
+    emitHistoryState();
+  }
+
+  function handleKeydown(event: KeyboardEvent) {
+    if (disabled || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    } else if (key === "y" && !event.shiftKey) {
+      event.preventDefault();
+      redo();
+    }
+  }
+
   function handlePaste(event: ClipboardEvent) {
     if (disabled) return;
     event.preventDefault();
@@ -610,6 +695,7 @@
     contenteditable={disabled ? "false" : "true"}
     tabindex={disabled ? -1 : 0}
     oninput={emitFromDom}
+    onkeydown={handleKeydown}
     onpaste={handlePaste}
     onkeyup={updateFormatState}
     onmouseup={updateFormatState}

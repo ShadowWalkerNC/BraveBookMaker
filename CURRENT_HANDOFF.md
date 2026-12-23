@@ -1,10 +1,44 @@
-# CURRENT_HANDOFF.md — Pagemaster Version 1.0
+# CURRENT_HANDOFF.md — Pagemaster Version 1.5 (Software Polish)
 
-Branch: `pagemaster/release1` (branched from PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, stacked on PR #1 `6ab1c29`; `main` untouched).
+Branch: `pagemaster/release1` (stacked on v1.0 commit `42edde8`, PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, and PR #1 `6ab1c29`; `main` untouched).
 Gate: one reviewed PR per slice; never merge without Nate. Nothing pushed or merged.
-License: Dual-licensed **`MIT OR Apache-2.0`** (`LICENSE-MIT`, `LICENSE-APACHE`).
+License: Dual-licensed **`MIT OR Apache-2.0`** (`LICENSE-MIT`, `LICENSE-APACHE`; notices in `THIRD_PARTY_NOTICES.md`).
 
-## Post-Review Verification — Version 1.0 (Windows x64, 2026-12-22)
+## Verification — Version 1.5 Software Polish (Windows x64, 2026-12-22)
+
+- Offline boundary & license check:
+  - `src-tauri/capabilities/default.json`: `permissions` is `[]`.
+  - `src-tauri/tauri.conf.json`: strict CSP (`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`).
+  - `cargo tree --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -e normal --prefix none --offline`: **0** forbidden network crates (`294` total resolved Windows normal crates); **0** GPL/AGPL/SSPL-only crates.
+  - `src/` grep for `{@html`: **0** matches.
+  - Generated [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) from local manifests/caches.
+- `npm test` (`vitest run`): **10/10 files, 51/51 tests pass**.
+- `npm run check` (`svelte-check`): **0 errors, 0 warnings**.
+- `npm run build` (`vite build`): exit 0 (`3.93s`, `131` modules transformed, `dist/` embedded via `custom-protocol`).
+- `cargo test --manifest-path src-tauri/Cargo.toml --offline`: **25/25 pass**, 0 warnings, exit 0 (adds v1 → v2 `PRAGMA user_version = 2` migration test with default `image_fit = "contain"`, multi-trim persistence in DB & `.pagemaster` backup round-trip, `MediaBox` checks for `portrait-8.5x11` `[0 0 612 792]` and `trade-6x9` `[0 0 432 648]` + center-cropped `cover` RGB XObject in PDF, and `fit-cover` class in EPUB 3).
+- `cargo build --manifest-path src-tauri/Cargo.toml --release --offline` (`custom-protocol` default feature): exit 0 (`2m 30s`), `src-tauri\target\release\pagemaster.exe` (`13,797,888` B, SHA-256 `D38E9E6E7B4C8C55E01A3ED559D312CDDFA581F53ACC075D4FF1C1BCB651D357`).
+- Live Windows launch & visual screenshot check (against real `%APPDATA%\com.pagemaster.studio`, user data preserved):
+  - `HasExited: False`, `Responding: True`, `MainWindowTitle: 'Pagemaster'`, `PID: 7696`.
+  - Confirmed SQLite migrated cleanly in place (`pagemaster.db` `4,096` B, `pagemaster.db-shm` `32,768` B, `pagemaster.db-wal` `271,952` B).
+  - `PrintWindow` screenshot (`ok=True`, `1115×737`, `69,790` B) visually inspected: embedded UI loads with zero localhost errors, `PM Pagemaster · Offline Book Studio` header renders crisply, and existing `"test"` book by `nate` (`12/12` pages written) is intact on the shelf.
+  - Note: Under 150% Windows DPI scaling, `PrintWindow` captured the top-left `1115×737` pixels, so the lower Shelf details panel (with the new trim label) was below the capture crop.
+  - `CloseMainWindow()` exited cleanly (`CloseMainWindow: True`, `ExitedAfterClose: True`).
+- Earlier QA note: An attempted headless `muse exec --trust-workspace` GUI QA run stalled >5 min with zero output after boot and was cancelled; visual verification above was performed directly via `PrintWindow` + image inspection.
+
+## Version 1.5 Software Polish Summary
+
+- **Multi-Trim Support (`models.rs`, `db.rs`, `publication.rs`, `backup.rs`, `export_pdf.rs`, `types.ts`, `validation.ts`, `NewBookForm.svelte`, `Storyboard.svelte`, `Shelf.svelte`, `SpineShelf.svelte`):** Added `"square-8x8"` (`576×576 pt`), `"portrait-8.5x11"` (`612×792 pt`), and `"trade-6x9"` (`432×648 pt`) with validation, trim `<select>` in New Book and Cover & Book Settings, shelf trim labels, and dynamic PDF `MediaBox`/layout geometry.
+- **Image Fit Toggle (`image_fit`: `"contain" | "cover"`, `PRAGMA user_version = 2`):** Safe in-place migration adding `pages.image_fit TEXT NOT NULL DEFAULT 'contain'`; persisted in SQLite, publication v1, and `.pagemaster` v2 backup; live **Fit / Fill** toggle in `Storyboard.svelte` illustration pane; `.fit-contain` / `.fit-cover` CSS in `FlatReader.svelte` and EPUB 3; center-cropped RGB XObject embedding for `cover` in `export_pdf.rs`.
+- **WYSIWYG Undo/Redo (`WysiwygEditor.svelte`, `Storyboard.svelte`):** Per-page in-memory history stack capped at 50 entries, reset cleanly on page switch or external sync, wired to Undo/Redo toolbar buttons and `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` (preventing native WebView2 `contenteditable` undo drift).
+- **Third-Party Notices (`THIRD_PARTY_NOTICES.md`):** Documented all direct Rust and npm dependencies, versions, and permissive licenses (0 GPL/AGPL/SSPL-only crates).
+
+## Remaining for Full Public v1.5 Distribution
+
+- Windows code-signing certificate for NSIS/MSIX installers.
+- Embedded Unicode TTF font subsetting in PDF export (for non-Latin-1 scripts).
+- Optional replacement of the legacy `"BB"` titlebar/app icon files in `src-tauri/icons/`.
+
+## Post-Review Verification — Version 1.0 (Historical, commit `42edde8`, 2026-12-22)
 
 - Toolchain: Node `v24.21.0`, npm `11.19.0`, `rustc 1.99.0`, `cargo 1.99.0`.
 - Offline boundary policy check (matches `.github/workflows/ci.yml`):

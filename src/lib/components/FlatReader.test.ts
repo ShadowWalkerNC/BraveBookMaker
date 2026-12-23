@@ -43,6 +43,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         layout: "art-top",
         image_file: "p1.png",
         image_alt: "Owl under stars",
+        image_fit: "cover",
       },
       {
         id: "p2",
@@ -52,6 +53,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         layout: "side-by-side",
         image_file: "p2.png",
         image_alt: "River scene",
+        image_fit: "contain",
       },
       {
         id: "p3",
@@ -61,6 +63,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         layout: "full-bleed",
         image_file: "p3.png",
         image_alt: "Valley scene",
+        image_fit: "cover",
       },
       {
         id: "p4",
@@ -70,6 +73,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         layout: "text-only",
         image_file: "p4-ignored.png",
         image_alt: "Should not render on text-only",
+        image_fit: "contain",
       },
     ],
     assets: [],
@@ -156,9 +160,9 @@ describe("FlatReader", () => {
     expect(host.querySelector(".story-render em")?.textContent).toBe("flew");
     await vi.waitFor(() => {
       flushSync();
-      expect(host.querySelector(".reader-art img")?.getAttribute("src")).toBe(
-        "data:image/png;base64,PAGE_p1",
-      );
+      const artImg = host.querySelector(".reader-art img");
+      expect(artImg?.getAttribute("src")).toBe("data:image/png;base64,PAGE_p1");
+      expect(artImg?.classList.contains("fit-cover")).toBe(true);
     });
 
     // Page 2: side-by-side

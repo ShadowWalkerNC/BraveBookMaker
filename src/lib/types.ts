@@ -12,6 +12,21 @@ export const PAGE_LAYOUTS = [
 ] as const;
 export type PageLayout = (typeof PAGE_LAYOUTS)[number];
 
+export const IMAGE_FITS = ["contain", "cover"] as const;
+export type ImageFit = (typeof IMAGE_FITS)[number];
+
+export const TRIM_OPTIONS = [
+  { id: "square-8x8", label: "Square 8\u00d78 in" },
+  { id: "portrait-8.5x11", label: "Portrait 8.5\u00d711 in" },
+  { id: "trade-6x9", label: "Trade 6\u00d79 in" },
+] as const;
+export type TrimId = (typeof TRIM_OPTIONS)[number]["id"];
+export const TRIM_IDS: readonly TrimId[] = TRIM_OPTIONS.map((t) => t.id);
+
+export function trimLabel(trim: string): string {
+  return TRIM_OPTIONS.find((t) => t.id === trim)?.label ?? trim;
+}
+
 export const DEFAULT_COVER_COLOR = "#8c3f1d";
 export const COVER_COLORS = [
   "#8c3f1d",
@@ -48,6 +63,7 @@ export interface Page {
   layout: PageLayout;
   image_file: string | null;
   image_alt: string;
+  image_fit: ImageFit;
 }
 
 export interface BookWithPages {
@@ -60,6 +76,7 @@ export interface NewBookInput {
   author: string;
   age_band: string;
   page_count: number;
+  trim: string;
 }
 
 export interface UpdateBookInput {
@@ -67,6 +84,7 @@ export interface UpdateBookInput {
   title: string;
   author: string;
   age_band: string;
+  trim: string;
   cover_color: string;
   cover_alt: string;
 }
@@ -80,6 +98,7 @@ export interface SavePageInput {
   font_size: FontSize;
   layout: PageLayout;
   image_alt: string;
+  image_fit: ImageFit;
 }
 
 /** Format v1 portable book package consumed by the reader. */
@@ -91,6 +110,7 @@ export interface PublicationPage {
   layout: PageLayout;
   image_file: string | null;
   image_alt: string;
+  image_fit: ImageFit;
 }
 
 export interface Publication {
@@ -113,8 +133,8 @@ export interface Publication {
 export const AGE_BANDS = ["0-3", "4-7", "8-12"] as const;
 export type AgeBand = (typeof AGE_BANDS)[number];
 
-/** Release 1 ships one fixed trim. Later slices may add more. */
-export const FIXED_TRIM_ID = "square-8x8";
+/** Default trim size. Multi-trim supports square, portrait, and trade sizes. */
+export const FIXED_TRIM_ID: TrimId = "square-8x8";
 export const FIXED_TRIM_LABEL = "Square 8\u00d78 in";
 
 export const PAGE_COUNT_MIN = 4;

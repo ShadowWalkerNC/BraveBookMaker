@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Book } from "../types";
+  import { trimLabel, type Book } from "../types";
 
   interface Props {
     books: Book[];
@@ -117,7 +117,7 @@
         {/if}
       </div>
       <p class="byline">
-        by {book.author} &middot; Ages {book.age_band} &middot; {book.page_count} pages
+        by {book.author} &middot; Ages {book.age_band} &middot; {book.page_count} pages &middot; {trimLabel(book.trim)}
       </p>
       <div class="book-progress-row">
         <div

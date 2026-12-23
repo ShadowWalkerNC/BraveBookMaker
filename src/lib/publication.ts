@@ -24,6 +24,7 @@ export function toPublication(source: BookWithPages): Publication {
       layout: p.layout,
       image_file: p.image_file,
       image_alt: p.image_alt,
+      image_fit: p.image_fit ?? "contain",
     })),
     assets: [],
   };

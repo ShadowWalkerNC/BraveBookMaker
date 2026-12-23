@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::models::{
     AGE_BANDS, Book, BookWithPages, DEFAULT_COVER_COLOR, NewBookInput, PAGE_COUNT_MAX,
     PAGE_COUNT_MIN, Page, SavePageInput, TRIM_SQUARE_8X8, UpdateBookInput, validate_cover_color,
-    validate_formatting, validate_input, validate_layout, validate_update_book,
+    validate_formatting, validate_image_fit, validate_input, validate_layout, validate_update_book,
 };
 
 pub const DB_FILE_NAME: &str = "pagemaster.db";
@@ -140,6 +140,7 @@ pub(crate) struct ArchivePageImport {
     pub font_size: String,
     pub layout: String,
     pub image_alt: String,
+    pub image_fit: String,
     pub image: Option<(String, Vec<u8>)>,
 }
 
@@ -288,7 +289,7 @@ impl Database {
         let book = Self::fetch_book(&conn, id)?;
         let mut stmt = conn
             .prepare(
-                "SELECT page_uuid, position, text, text_align, font_size, layout, image_file, image_alt
+                "SELECT page_uuid, position, text, text_align, font_size, layout, image_file, image_alt, image_fit
                  FROM pages WHERE book_id = ?1 ORDER BY position ASC",
             )
             .map_err(|e| format!("Could not open book: {e}"))?;
@@ -322,7 +323,7 @@ impl Database {
                 author,
                 input.age_band,
                 input.page_count,
-                TRIM_SQUARE_8X8,
+                input.trim,
                 DEFAULT_COVER_COLOR,
                 now,
                 now
@@ -334,8 +335,8 @@ impl Database {
         for position in 1..=input.page_count {
             let page_uuid = uuid::Uuid::new_v4().to_string();
             tx.execute(
-                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt)
-                 VALUES (?1, ?2, ?3, '', 'left', 'md', 'art-top', NULL, '')",
+                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
+                 VALUES (?1, ?2, ?3, '', 'left', 'md', 'art-top', NULL, '', 'contain')",
                 params![page_uuid, id, position],
             )
             .map_err(|e| format!("Could not save book pages: {e}"))?;
@@ -348,6 +349,7 @@ impl Database {
                 layout: "art-top".to_string(),
                 image_file: None,
                 image_alt: String::new(),
+                image_fit: "contain".to_string(),
             });
         }
         tx.commit()
@@ -360,7 +362,7 @@ impl Database {
             age_band: input.age_band.clone(),
             page_count: input.page_count,
             written_pages: 0,
-            trim: TRIM_SQUARE_8X8.to_string(),
+            trim: input.trim.clone(),
             cover_color: DEFAULT_COVER_COLOR.to_string(),
             cover_image: None,
             cover_alt: String::new(),
@@ -396,12 +398,13 @@ impl Database {
         }
         tx.execute(
             "UPDATE books
-             SET title = ?1, author = ?2, age_band = ?3, cover_color = ?4, cover_alt = ?5, updated_at = ?6
-             WHERE id = ?7",
+             SET title = ?1, author = ?2, age_band = ?3, trim = ?4, cover_color = ?5, cover_alt = ?6, updated_at = ?7
+             WHERE id = ?8",
             params![
                 title,
                 author,
                 input.age_band,
+                input.trim,
                 normalized_color,
                 cover_alt,
                 now_unix_secs(),
@@ -536,6 +539,7 @@ impl Database {
         }
         validate_formatting(&input.text_align, &input.font_size, image_alt)?;
         validate_layout(&input.layout)?;
+        validate_image_fit(&input.image_fit)?;
 
         let mut conn = self.lock()?;
         let tx = conn
@@ -574,14 +578,15 @@ impl Database {
 
         tx.execute(
             "UPDATE pages
-             SET text = ?1, text_align = ?2, font_size = ?3, layout = ?4, image_alt = ?5
-             WHERE book_id = ?6 AND page_uuid = ?7",
+             SET text = ?1, text_align = ?2, font_size = ?3, layout = ?4, image_alt = ?5, image_fit = ?6
+             WHERE book_id = ?7 AND page_uuid = ?8",
             params![
                 text,
                 input.text_align,
                 input.font_size,
                 input.layout,
                 image_alt,
+                input.image_fit,
                 book_id,
                 page_id
             ],
@@ -603,6 +608,7 @@ impl Database {
             layout: input.layout.clone(),
             image_file,
             image_alt: image_alt.to_owned(),
+            image_fit: input.image_fit.clone(),
         })
     }
 
@@ -623,6 +629,7 @@ impl Database {
             font_size: "md".to_owned(),
             layout: "art-top".to_owned(),
             image_alt: String::new(),
+            image_fit: "contain".to_owned(),
         })
     }
 
@@ -658,9 +665,9 @@ impl Database {
             Some(true) => return Err("The sample book is read-only.".into()),
             Some(false) => {}
         }
-        let existing: Option<(i64, String, String, String, String, Option<String>, String)> = tx
+        let existing: Option<(i64, String, String, String, String, Option<String>, String, String)> = tx
             .query_row(
-                "SELECT position, text, text_align, font_size, layout, image_file, image_alt
+                "SELECT position, text, text_align, font_size, layout, image_file, image_alt, image_fit
                  FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
                 params![book_id, page_id],
                 |row| {
@@ -672,12 +679,13 @@ impl Database {
                         row.get(4)?,
                         row.get(5)?,
                         row.get(6)?,
+                        row.get(7)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| format!("Could not read page: {e}"))?;
-        let (position, text, text_align, font_size, layout, old_image_file, image_alt) =
+        let (position, text, text_align, font_size, layout, old_image_file, image_alt, image_fit) =
             existing.ok_or_else(|| "Page not found.".to_string())?;
 
         write_file_atomic(&dest, &bytes)?;
@@ -713,6 +721,7 @@ impl Database {
             layout,
             image_file: Some(new_filename),
             image_alt,
+            image_fit,
         })
     }
 
@@ -734,9 +743,9 @@ impl Database {
             Some(true) => return Err("The sample book is read-only.".into()),
             Some(false) => {}
         }
-        let existing: Option<(i64, String, String, String, String, Option<String>, String)> = tx
+        let existing: Option<(i64, String, String, String, String, Option<String>, String, String)> = tx
             .query_row(
-                "SELECT position, text, text_align, font_size, layout, image_file, image_alt
+                "SELECT position, text, text_align, font_size, layout, image_file, image_alt, image_fit
                  FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
                 params![book_id, page_id],
                 |row| {
@@ -748,12 +757,13 @@ impl Database {
                         row.get(4)?,
                         row.get(5)?,
                         row.get(6)?,
+                        row.get(7)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| format!("Could not read page: {e}"))?;
-        let (position, text, text_align, font_size, layout, old_image_file, image_alt) =
+        let (position, text, text_align, font_size, layout, old_image_file, image_alt, image_fit) =
             existing.ok_or_else(|| "Page not found.".to_string())?;
 
         tx.execute(
@@ -782,6 +792,7 @@ impl Database {
             layout,
             image_file: None,
             image_alt,
+            image_fit,
         })
     }
 
@@ -860,8 +871,8 @@ impl Database {
         let new_count = page_count + 1;
         let page_uuid = uuid::Uuid::new_v4().to_string();
         tx.execute(
-            "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt)
-             VALUES (?1, ?2, ?3, '', 'left', 'md', 'art-top', NULL, '')",
+            "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
+             VALUES (?1, ?2, ?3, '', 'left', 'md', 'art-top', NULL, '', 'contain')",
             params![page_uuid, book_id, new_count],
         )
         .map_err(|e| format!("Could not add page: {e}"))?;
@@ -1105,8 +1116,8 @@ impl Database {
                 page.id.clone()
             };
             tx.execute(
-                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8)",
+                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9)",
                 params![
                     page_uuid,
                     book_id,
@@ -1116,6 +1127,7 @@ impl Database {
                     page.font_size,
                     page.layout,
                     page.image_alt.trim(),
+                    page.image_fit,
                 ],
             )
             .map_err(|e| format!("Could not import page: {e}"))?;
@@ -1246,8 +1258,8 @@ impl Database {
             };
 
             if let Err(e) = tx.execute(
-                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     assigned_page_id,
                     assigned_book_id,
@@ -1258,6 +1270,7 @@ impl Database {
                     page.layout,
                     page_filename,
                     page.image_alt.trim(),
+                    page.image_fit,
                 ],
             ) {
                 cleanup_written(&written_files);
@@ -1316,6 +1329,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
            layout TEXT NOT NULL DEFAULT 'art-top',
            image_file TEXT,
            image_alt TEXT NOT NULL DEFAULT '',
+           image_fit TEXT NOT NULL DEFAULT 'contain',
            UNIQUE(book_id, position)
          );",
     )
@@ -1360,6 +1374,10 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             "layout",
             "ALTER TABLE pages ADD COLUMN layout TEXT NOT NULL DEFAULT 'art-top'",
         ),
+        (
+            "image_fit",
+            "ALTER TABLE pages ADD COLUMN image_fit TEXT NOT NULL DEFAULT 'contain'",
+        ),
     ];
     for (col, ddl) in page_additions {
         if !page_cols.contains(col) {
@@ -1368,7 +1386,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         }
     }
 
-    conn.execute_batch("PRAGMA user_version = 1;")
+    conn.execute_batch("PRAGMA user_version = 2;")
         .map_err(|e| format!("Could not record schema version: {e}"))?;
     Ok(())
 }
@@ -1410,8 +1428,8 @@ fn seed_sample_once(conn: &mut Connection) -> Result<(), String> {
     for (i, text) in SAMPLE_PAGES.iter().enumerate() {
         let page_uuid = uuid::Uuid::new_v4().to_string();
         tx.execute(
-            "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt)
-             VALUES (?1, ?2, ?3, ?4, 'left', 'md', 'art-top', NULL, '')",
+            "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
+             VALUES (?1, ?2, ?3, ?4, 'left', 'md', 'art-top', NULL, '', 'contain')",
             params![page_uuid, id, (i + 1) as i64, text],
         )
         .map_err(|e| format!("Could not seed sample pages: {e}"))?;
@@ -1454,13 +1472,14 @@ fn row_to_page(row: &rusqlite::Row<'_>) -> rusqlite::Result<Page> {
         layout: row.get("layout")?,
         image_file: row.get("image_file")?,
         image_alt: row.get("image_alt")?,
+        image_fit: row.get("image_fit")?,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::NewBookInput;
+    use crate::models::{NewBookInput, TRIM_PORTRAIT_85X11};
 
     fn temp_db() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("temp dir");
@@ -1474,6 +1493,7 @@ mod tests {
             author: "Test Author".to_string(),
             age_band: "0-3".to_string(),
             page_count: 6,
+            trim: TRIM_SQUARE_8X8.to_string(),
         }
     }
 
@@ -1538,7 +1558,7 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(user_version, 1);
+        assert_eq!(user_version, 2);
         let book = db.get_book("b1").expect("old book preserved");
         assert_eq!(book.book.written_pages, 1);
         assert_eq!(book.book.cover_color, DEFAULT_COVER_COLOR);
@@ -1550,6 +1570,52 @@ mod tests {
         assert_eq!(book.pages[0].layout, "art-top");
         assert_eq!(book.pages[0].image_file, None);
         assert_eq!(book.pages[0].image_alt, "");
+        assert_eq!(book.pages[0].image_fit, "contain");
+    }
+
+    #[test]
+    fn migrates_v1_schema_to_v2_with_default_image_fit() {
+        let (_dir, path) = temp_db();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE books (
+                   id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL,
+                   age_band TEXT NOT NULL, page_count INTEGER NOT NULL, trim TEXT NOT NULL,
+                   cover_color TEXT NOT NULL DEFAULT '#8c3f1d',
+                   cover_image TEXT,
+                   cover_alt TEXT NOT NULL DEFAULT '',
+                   is_sample INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                 );
+                 CREATE TABLE pages (
+                   page_uuid TEXT PRIMARY KEY,
+                   book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                   position INTEGER NOT NULL, text TEXT NOT NULL,
+                   text_align TEXT NOT NULL DEFAULT 'left',
+                   font_size TEXT NOT NULL DEFAULT 'md',
+                   layout TEXT NOT NULL DEFAULT 'art-top',
+                   image_file TEXT,
+                   image_alt TEXT NOT NULL DEFAULT '',
+                   UNIQUE(book_id, position)
+                 );
+                 PRAGMA user_version = 1;
+                 INSERT INTO meta VALUES ('sample_seeded', '1');
+                 INSERT INTO books VALUES ('v1b', 'V1 Book', 'Author', '4-7', 4, 'square-8x8', '#2a5c4f', NULL, '', 0, '1', '1');
+                 INSERT INTO pages VALUES ('v1p', 'v1b', 1, 'Hello v1', 'left', 'md', 'art-top', NULL, '');",
+            )
+            .unwrap();
+        }
+        let db = Database::open(&path).expect("migrate v1 db to v2");
+        let user_version: i64 = db
+            .lock()
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(user_version, 2);
+        let book = db.get_book("v1b").expect("v1 book preserved");
+        assert_eq!(book.pages[0].text, "Hello v1");
+        assert_eq!(book.pages[0].image_fit, "contain");
     }
 
     #[test]
@@ -1586,6 +1652,7 @@ mod tests {
                 font_size: "lg".to_string(),
                 layout: "side-by-side".to_string(),
                 image_alt: "A bright moon over calm water".to_string(),
+                image_fit: "cover".to_string(),
             })
             .unwrap();
         assert_eq!(saved.text, text);
@@ -1593,6 +1660,7 @@ mod tests {
         assert_eq!(saved.font_size, "lg");
         assert_eq!(saved.layout, "side-by-side");
         assert_eq!(saved.image_alt, "A bright moon over calm water");
+        assert_eq!(saved.image_fit, "cover");
         let reopened = db.get_book(&first.book.id).unwrap();
         assert_eq!(reopened.book.written_pages, 1);
         assert_eq!(reopened.pages[0], first.pages[0]);
@@ -1757,6 +1825,7 @@ mod tests {
                 title: "Edited".into(),
                 author: "Someone".into(),
                 age_band: "4-7".into(),
+                trim: TRIM_SQUARE_8X8.into(),
                 cover_color: "#2a5c4f".into(),
                 cover_alt: "".into(),
             })
@@ -1781,6 +1850,7 @@ mod tests {
                 title: "New Title".into(),
                 author: "New Author".into(),
                 age_band: "8-12".into(),
+                trim: TRIM_SQUARE_8X8.into(),
                 cover_color: "red".into(),
                 cover_alt: "Cover".into(),
             })
@@ -1792,18 +1862,20 @@ mod tests {
                 title: "New Title".into(),
                 author: "New Author".into(),
                 age_band: "8-12".into(),
+                trim: TRIM_SQUARE_8X8.into(),
                 cover_color: "#2A5C4F".into(),
                 cover_alt: "<script>alert(1)</script>".into(),
             })
             .is_err());
 
-        // Valid update normalizes color to lowercase.
+        // Valid update normalizes color to lowercase and persists trim.
         let updated = db
             .update_book(&UpdateBookInput {
                 id: id.clone(),
                 title: "  Starlight Boat  ".into(),
                 author: "  Jordan  ".into(),
                 age_band: "8-12".into(),
+                trim: TRIM_PORTRAIT_85X11.into(),
                 cover_color: "#2A5C4F".into(),
                 cover_alt: "  A boat under stars  ".into(),
             })
@@ -1811,6 +1883,7 @@ mod tests {
         assert_eq!(updated.title, "Starlight Boat");
         assert_eq!(updated.author, "Jordan");
         assert_eq!(updated.age_band, "8-12");
+        assert_eq!(updated.trim, TRIM_PORTRAIT_85X11);
         assert_eq!(updated.cover_color, "#2a5c4f");
         assert_eq!(updated.cover_alt, "A boat under stars");
 

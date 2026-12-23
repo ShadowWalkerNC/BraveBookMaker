@@ -14,8 +14,8 @@ use crate::db::{
 };
 use crate::models::{
     AGE_BANDS, AUTHOR_MAX_CHARS, BookWithPages, PAGE_COUNT_MAX, PAGE_COUNT_MIN, TITLE_MAX_CHARS,
-    TRIM_SQUARE_8X8, validate_cover_alt, validate_cover_color, validate_formatting,
-    validate_layout,
+    validate_cover_alt, validate_cover_color, validate_formatting, validate_image_fit,
+    validate_layout, validate_trim,
 };
 use crate::publication::{
     self, MAX_PACKAGE_BYTES, MAX_TIMESTAMP_LEN, blank, contains_markup, valid_identifier,
@@ -55,6 +55,10 @@ struct ArchiveBookMeta {
     updated_at: String,
 }
 
+fn default_image_fit() -> String {
+    "contain".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ArchivePageMeta {
     id: String,
@@ -64,6 +68,8 @@ struct ArchivePageMeta {
     layout: String,
     image: Option<String>,
     image_alt: String,
+    #[serde(default = "default_image_fit")]
+    image_fit: String,
 }
 
 fn is_safe_archive_asset_path(path: &str) -> bool {
@@ -130,6 +136,7 @@ pub(crate) fn encode_backup(db: &Database, source: &BookWithPages) -> Result<Vec
             layout: page.layout.clone(),
             image: page_image_rel,
             image_alt: page.image_alt.clone(),
+            image_fit: page.image_fit.clone(),
         });
     }
 
@@ -475,9 +482,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
     if !AGE_BANDS.contains(&manifest.book.age_band.as_str()) {
         return Err(format!("Age band must be one of {}.", AGE_BANDS.join(", ")));
     }
-    if manifest.book.trim != TRIM_SQUARE_8X8 {
-        return Err(format!("Unsupported trim size: {}.", manifest.book.trim));
-    }
+    validate_trim(&manifest.book.trim)?;
     let normalized_color = validate_cover_color(&manifest.book.cover_color)?;
     validate_cover_alt(&manifest.book.cover_alt)?;
 
@@ -529,6 +534,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
         validate_formatting(&page.text_align, &page.font_size, &page.image_alt)
             .map_err(|e| format!("Page {number}: {e}"))?;
         validate_layout(&page.layout).map_err(|e| format!("Page {number}: {e}"))?;
+        validate_image_fit(&page.image_fit).map_err(|e| format!("Page {number}: {e}"))?;
 
         let page_image_data = if let Some(ref img_path) = page.image {
             if !is_safe_archive_asset_path(img_path) {
@@ -555,6 +561,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
             font_size: page.font_size.clone(),
             layout: page.layout.clone(),
             image_alt: page.image_alt.clone(),
+            image_fit: page.image_fit.clone(),
             image: page_image_data,
         });
     }
@@ -588,7 +595,10 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
 mod tests {
     use super::*;
     use crate::db::{self, Database};
-    use crate::models::{NewBookInput, PAGE_LAYOUTS, SavePageInput, UpdateBookInput};
+    use crate::models::{
+        NewBookInput, PAGE_LAYOUTS, SavePageInput, TRIM_PORTRAIT_85X11, TRIM_SQUARE_8X8,
+        TRIM_TRADE_6X9, UpdateBookInput,
+    };
     use std::fs;
 
     fn tiny_png(rgba: [u8; 4]) -> Vec<u8> {
@@ -649,6 +659,7 @@ mod tests {
                     layout: "art-top".into(),
                     image: p1_image.map(str::to_string),
                     image_alt: "Art 1".into(),
+                    image_fit: "contain".into(),
                 },
                 ArchivePageMeta {
                     id: "p2".into(),
@@ -658,6 +669,7 @@ mod tests {
                     layout: "side-by-side".into(),
                     image: None,
                     image_alt: "".into(),
+                    image_fit: "contain".into(),
                 },
                 ArchivePageMeta {
                     id: "p3".into(),
@@ -667,6 +679,7 @@ mod tests {
                     layout: "full-bleed".into(),
                     image: None,
                     image_alt: "".into(),
+                    image_fit: "contain".into(),
                 },
                 ArchivePageMeta {
                     id: "p4".into(),
@@ -676,6 +689,7 @@ mod tests {
                     layout: "text-only".into(),
                     image: None,
                     image_alt: "".into(),
+                    image_fit: "contain".into(),
                 },
             ],
         };
@@ -692,6 +706,7 @@ mod tests {
                 author: "Jordan".into(),
                 age_band: "4-7".into(),
                 page_count: 4,
+                trim: TRIM_PORTRAIT_85X11.into(),
             })
             .unwrap();
         let book_id = created.book.id.clone();
@@ -701,6 +716,7 @@ mod tests {
             title: "Lantern Fox".into(),
             author: "Jordan".into(),
             age_band: "4-7".into(),
+            trim: TRIM_TRADE_6X9.into(),
             cover_color: "#334b76".into(),
             cover_alt: "A fox holding a glowing lantern".into(),
         })
@@ -733,6 +749,7 @@ mod tests {
                 font_size: if i == 2 { "lg" } else { "md" }.into(),
                 layout: PAGE_LAYOUTS[i].into(),
                 image_alt: format!("Alt {}", i + 1),
+                image_fit: if i == 1 { "cover" } else { "contain" }.into(),
             })
             .unwrap();
         }
@@ -745,12 +762,17 @@ mod tests {
         db.delete_book(&book_id).unwrap();
         let restored = import_backup_from_path(&db, &archive_path).unwrap();
         assert_eq!(restored.book.id, book_id);
+        assert_eq!(restored.book.trim, TRIM_TRADE_6X9);
         assert_eq!(restored.book.cover_color, "#334b76");
         assert_eq!(restored.book.cover_alt, "A fox holding a glowing lantern");
         assert!(restored.book.cover_image.is_some());
         for i in 0..4 {
             assert_eq!(restored.pages[i].id, created.pages[i].id);
             assert_eq!(restored.pages[i].layout, PAGE_LAYOUTS[i]);
+            assert_eq!(
+                restored.pages[i].image_fit,
+                if i == 1 { "cover" } else { "contain" }
+            );
         }
         let (_, restored_cover) = db.read_cover_image_bytes(&restored.book.id).unwrap().unwrap();
         assert_eq!(restored_cover, cover_bytes);

@@ -4,7 +4,7 @@
 //! and support for all 4 story page layouts (`art-top`, `side-by-side`, `full-bleed`, `text-only`).
 
 use crate::db::Database;
-use crate::models::{BookWithPages, Page};
+use crate::models::{BookWithPages, Page, TRIM_PORTRAIT_85X11, TRIM_TRADE_6X9};
 use crate::publication;
 use crate::richtext::{Block, RunKind, parse_blocks};
 use flate2::{Compression, write::ZlibEncoder};
@@ -14,9 +14,15 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-const PAGE_PT: f32 = 576.0; // 8 × 72 pt
 const MARGIN_PT: f32 = 54.0;
-const CONTENT_W: f32 = PAGE_PT - MARGIN_PT * 2.0;
+
+fn page_dims_for_trim(trim: &str) -> (f32, f32) {
+    match trim {
+        TRIM_PORTRAIT_85X11 => (612.0, 792.0), // 8.5 × 11 in
+        TRIM_TRADE_6X9 => (432.0, 648.0),      // 6 × 9 in
+        _ => (576.0, 576.0),                   // 8 × 8 in square
+    }
+}
 
 #[derive(Clone, Copy)]
 enum FontKey {
@@ -292,8 +298,67 @@ fn embed_image_xobject(
     Ok((img_id, iw as f32, ih as f32))
 }
 
+fn embed_image_xobject_fit(
+    pdf: &mut Pdf,
+    alloc: &mut impl FnMut() -> Ref,
+    raw: &[u8],
+    fit: &str,
+    target_w: f32,
+    target_h: f32,
+) -> Result<(Ref, f32, f32), String> {
+    if fit != "cover" || target_w <= 0.0 || target_h <= 0.0 {
+        return embed_image_xobject(pdf, alloc, raw);
+    }
+    let img = image::load_from_memory(raw)
+        .map_err(|e| format!("Could not decode image for PDF export: {e}"))?;
+    let (w, h) = img.dimensions();
+    let target_ratio = target_w / target_h;
+    let src_ratio = w as f32 / h.max(1) as f32;
+    let cropped = if src_ratio > target_ratio {
+        let crop_w = ((h as f32 * target_ratio).round() as u32).clamp(1, w);
+        let x0 = (w - crop_w) / 2;
+        img.crop_imm(x0, 0, crop_w, h)
+    } else {
+        let crop_h = ((w as f32 / target_ratio).round() as u32).clamp(1, h);
+        let y0 = (h - crop_h) / 2;
+        img.crop_imm(0, y0, w, crop_h)
+    };
+    let (cw, ch) = cropped.dimensions();
+    let max_dim = 1200_u32;
+    let resized = if cw > max_dim || ch > max_dim {
+        cropped.resize(max_dim, max_dim, image::imageops::FilterType::Triangle)
+    } else {
+        cropped
+    };
+    let rgba = resized.to_rgba8();
+    let (rw, rh) = rgba.dimensions();
+    let mut rgb = Vec::with_capacity((rw * rh * 3) as usize);
+    for px in rgba.pixels() {
+        let a = px[3] as u32;
+        let inv = 255 - a;
+        rgb.push(((px[0] as u32 * a + 255 * inv) / 255) as u8);
+        rgb.push(((px[1] as u32 * a + 253 * inv) / 255) as u8);
+        rgb.push(((px[2] as u32 * a + 248 * inv) / 255) as u8);
+    }
+    let zdata = flate2_compress(&rgb)?;
+    let img_id = alloc();
+    let mut img_stream = pdf.image_xobject(img_id, &zdata);
+    img_stream
+        .width(rw as i32)
+        .height(rh as i32)
+        .color_space()
+        .device_rgb();
+    img_stream
+        .bits_per_component(8)
+        .filter(Filter::FlateDecode);
+    drop(img_stream);
+    Ok((img_id, rw as f32, rh as f32))
+}
+
 pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>, String> {
     let _ = publication::from_book(source)?;
+    let (page_w, page_h) = page_dims_for_trim(&source.book.trim);
+    let content_w = page_w - MARGIN_PT * 2.0;
 
     let mut ordered: Vec<&Page> = source.pages.iter().collect();
     ordered.sort_unstable_by_key(|p| p.position);
@@ -344,29 +409,29 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
 
         // Warm cream background
         content.set_fill_rgb(0.98, 0.96, 0.92);
-        content.rect(0.0, 0.0, PAGE_PT, PAGE_PT);
+        content.rect(0.0, 0.0, page_w, page_h);
         content.fill_nonzero();
 
         // Cloth-bound accent spine bar & cover border in cover_color
         content.set_fill_rgb(cr, cg, cb);
-        content.rect(28.0, 28.0, 14.0, PAGE_PT - 56.0);
+        content.rect(28.0, 28.0, 14.0, page_h - 56.0);
         content.fill_nonzero();
         content.set_stroke_rgb(cr, cg, cb);
         content.set_line_width(3.0);
-        content.rect(28.0, 28.0, PAGE_PT - 56.0, PAGE_PT - 56.0);
+        content.rect(28.0, 28.0, page_w - 56.0, page_h - 56.0);
         content.stroke();
 
         let text_left_x = MARGIN_PT + 10.0;
-        let text_max_w = CONTENT_W - 20.0;
+        let text_max_w = content_w - 20.0;
 
         let mut y = if let Some((_img_id, iw, ih)) = cover_img_entry {
             let max_w = text_max_w - 24.0;
-            let max_h = 220.0_f32;
+            let max_h = (page_h * 0.38).min(260.0);
             let scale = (max_w / iw).min(max_h / ih);
             let draw_w = iw * scale;
             let draw_h = ih * scale;
             let x = text_left_x + (text_max_w - draw_w) / 2.0;
-            let top_y = 510.0_f32;
+            let top_y = page_h - 66.0;
             let bottom_y = top_y - draw_h;
             content.save_state();
             content.transform([draw_w, 0.0, 0.0, draw_h, x, bottom_y]);
@@ -376,9 +441,9 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
         } else {
             // Cloth accent header band when there is no cover image
             content.set_fill_rgb(cr, cg, cb);
-            content.rect(MARGIN_PT + 16.0, 444.0, CONTENT_W - 32.0, 56.0);
+            content.rect(MARGIN_PT + 16.0, page_h - 132.0, content_w - 32.0, 56.0);
             content.fill_nonzero();
-            365.0
+            page_h * 0.63
         };
 
         content.set_fill_rgb(0.17, 0.13, 0.09);
@@ -423,7 +488,7 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
         let mut page_writer = pdf.page(page_ids[0]);
         page_writer
             .parent(page_tree_id)
-            .media_box(Rect::new(0.0, 0.0, PAGE_PT, PAGE_PT))
+            .media_box(Rect::new(0.0, 0.0, page_w, page_h))
             .contents(cover_content_id);
         let mut res = page_writer.resources();
         {
@@ -442,7 +507,12 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
     for (idx, page) in ordered.iter().enumerate() {
         let img_entry = if page.layout != "text-only" {
             if let Some((_mime, raw)) = db.read_page_image_bytes(&source.book.id, &page.id)? {
-                Some(embed_image_xobject(&mut pdf, &mut alloc, &raw)?)
+                let (tw, th) = match page.layout.as_str() {
+                    "side-by-side" => ((content_w - 24.0) * 0.48, page_h - MARGIN_PT * 2.0 - 40.0),
+                    "full-bleed" => (page_w, page_h),
+                    _ => (content_w, (page_h * 0.43).min(280.0)),
+                };
+                Some(embed_image_xobject_fit(&mut pdf, &mut alloc, &raw, &page.image_fit, tw, th)?)
             } else {
                 None
             }
@@ -453,7 +523,7 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
         let content_id = alloc();
         let mut content = Content::new();
         content.set_fill_rgb(1.0, 0.992, 0.973);
-        content.rect(0.0, 0.0, PAGE_PT, PAGE_PT);
+        content.rect(0.0, 0.0, page_w, page_h);
         content.fill_nonzero();
 
         let base_size = match page.font_size.as_str() {
@@ -468,16 +538,16 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
             "side-by-side" => {
                 if let Some((_img_id, iw, ih)) = img_entry {
                     let col_gap = 24.0_f32;
-                    let img_col_w = (CONTENT_W - col_gap) * 0.48;
-                    let text_col_w = CONTENT_W - col_gap - img_col_w;
+                    let img_col_w = (content_w - col_gap) * 0.48;
+                    let text_col_w = content_w - col_gap - img_col_w;
                     let text_left_x = MARGIN_PT + img_col_w + col_gap;
 
-                    let max_h = PAGE_PT - MARGIN_PT * 2.0 - 40.0;
+                    let max_h = page_h - MARGIN_PT * 2.0 - 40.0;
                     let scale = (img_col_w / iw).min(max_h / ih);
                     let draw_w = iw * scale;
                     let draw_h = ih * scale;
                     let img_x = MARGIN_PT + (img_col_w - draw_w) / 2.0;
-                    let top_y = PAGE_PT - MARGIN_PT - 12.0;
+                    let top_y = page_h - MARGIN_PT - 12.0;
                     let bottom_y = top_y - draw_h;
 
                     content.save_state();
@@ -491,7 +561,7 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
                         &blocks,
                         text_left_x,
                         text_col_w,
-                        PAGE_PT - MARGIN_PT - 12.0,
+                        page_h - MARGIN_PT - 12.0,
                         60.0,
                         base_size,
                         &page.text_align,
@@ -501,8 +571,8 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
                         &mut content,
                         &blocks,
                         MARGIN_PT,
-                        CONTENT_W,
-                        PAGE_PT - MARGIN_PT - 28.0,
+                        content_w,
+                        page_h - MARGIN_PT - 28.0,
                         60.0,
                         base_size,
                         &page.text_align,
@@ -511,15 +581,15 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
             }
             "full-bleed" => {
                 if let Some((_img_id, iw, ih)) = img_entry {
-                    // Cover-scale full-bleed illustration clipped to 576×576 MediaBox.
-                    let scale = (PAGE_PT / iw).max(PAGE_PT / ih);
+                    // Cover-scale full-bleed illustration clipped to page MediaBox.
+                    let scale = (page_w / iw).max(page_h / ih);
                     let draw_w = iw * scale;
                     let draw_h = ih * scale;
-                    let img_x = (PAGE_PT - draw_w) / 2.0;
-                    let img_y = (PAGE_PT - draw_h) / 2.0;
+                    let img_x = (page_w - draw_w) / 2.0;
+                    let img_y = (page_h - draw_h) / 2.0;
 
                     content.save_state();
-                    content.rect(0.0, 0.0, PAGE_PT, PAGE_PT);
+                    content.rect(0.0, 0.0, page_w, page_h);
                     content.clip_nonzero();
                     content.end_path();
                     content.transform([draw_w, 0.0, 0.0, draw_h, img_x, img_y]);
@@ -528,12 +598,12 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
                     rendered_xobject = true;
 
                     let card_x = MARGIN_PT - 8.0;
-                    let card_w = CONTENT_W + 16.0;
+                    let card_w = content_w + 16.0;
                     let inner_left_x = MARGIN_PT + 6.0;
-                    let inner_w = CONTENT_W - 12.0;
+                    let inner_w = content_w - 12.0;
                     let text_h = measure_blocks_height(&blocks, inner_w, base_size);
                     let card_y = 20.0_f32;
-                    let card_h = (text_h + 52.0).clamp(84.0, PAGE_PT * 0.45);
+                    let card_h = (text_h + 52.0).clamp(84.0, page_h * 0.45);
 
                     content.set_fill_rgb(1.0, 0.992, 0.973);
                     content.rect(card_x, card_y, card_w, card_h);
@@ -558,8 +628,8 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
                         &mut content,
                         &blocks,
                         MARGIN_PT,
-                        CONTENT_W,
-                        PAGE_PT - MARGIN_PT - 28.0,
+                        content_w,
+                        page_h - MARGIN_PT - 28.0,
                         60.0,
                         base_size,
                         &page.text_align,
@@ -571,8 +641,8 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
                     &mut content,
                     &blocks,
                     MARGIN_PT,
-                    CONTENT_W,
-                    PAGE_PT - MARGIN_PT - 28.0,
+                    content_w,
+                    page_h - MARGIN_PT - 28.0,
                     60.0,
                     base_size,
                     &page.text_align,
@@ -580,13 +650,13 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
             }
             _ => {
                 // "art-top" (default)
-                let mut y = PAGE_PT - MARGIN_PT;
+                let mut y = page_h - MARGIN_PT;
                 if let Some((_img_id, iw, ih)) = img_entry {
-                    let max_h = 250.0_f32;
-                    let scale = (CONTENT_W / iw).min(max_h / ih);
+                    let max_h = (page_h * 0.43).min(280.0);
+                    let scale = (content_w / iw).min(max_h / ih);
                     let draw_w = iw * scale;
                     let draw_h = ih * scale;
-                    let x = MARGIN_PT + (CONTENT_W - draw_w) / 2.0;
+                    let x = MARGIN_PT + (content_w - draw_w) / 2.0;
                     let bottom_y = y - draw_h;
                     content.save_state();
                     content.transform([draw_w, 0.0, 0.0, draw_h, x, bottom_y]);
@@ -601,7 +671,7 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
                     &mut content,
                     &blocks,
                     MARGIN_PT,
-                    CONTENT_W,
+                    content_w,
                     y,
                     60.0,
                     base_size,
@@ -621,7 +691,7 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
             &mut content,
             &footer,
             MARGIN_PT,
-            CONTENT_W,
+            content_w,
             30.0,
             11.0,
             "center",
@@ -633,7 +703,7 @@ pub(crate) fn build_pdf(db: &Database, source: &BookWithPages) -> Result<Vec<u8>
         let mut page_writer = pdf.page(page_ids[idx + 1]);
         page_writer
             .parent(page_tree_id)
-            .media_box(Rect::new(0.0, 0.0, PAGE_PT, PAGE_PT))
+            .media_box(Rect::new(0.0, 0.0, page_w, page_h))
             .contents(content_id);
         let mut res = page_writer.resources();
         {
@@ -705,6 +775,7 @@ mod tests {
             author: "Jordan".into(),
             age_band: "4-7".into(),
             page_count: 4,
+            trim: crate::models::TRIM_SQUARE_8X8.into(),
         };
         let book = db.create_book(&input).unwrap();
         db.update_book(&UpdateBookInput {
@@ -712,6 +783,7 @@ mod tests {
             title: "Moon Boat".into(),
             author: "Jordan".into(),
             age_band: "4-7".into(),
+            trim: crate::models::TRIM_SQUARE_8X8.into(),
             cover_color: "#2a5c4f".into(),
             cover_alt: "A boat on calm water".into(),
         })
@@ -731,6 +803,7 @@ mod tests {
                 font_size: "md".into(),
                 layout: PAGE_LAYOUTS[i].into(),
                 image_alt: "Red square".into(),
+                image_fit: if i == 0 { "cover" } else { "contain" }.into(),
             })
             .unwrap();
             db.set_page_image(&book.book.id, &p.id, &img_path).unwrap();
@@ -744,5 +817,74 @@ mod tests {
         // Verify real flate2 default compression was used (standard 0x78 0x9C zlib header
         // for compressed Image XObjects, not raw stored blocks 0x78 0x01).
         assert!(bytes.windows(2).any(|w| w == [0x78, 0x9C]));
+    }
+
+    #[test]
+    fn emits_exact_mediabox_for_portrait_and_trade_trims() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&db::db_path(dir.path())).unwrap();
+        let img_path = dir.path().join("wide.png");
+        let wide = image::RgbaImage::from_pixel(40, 20, image::Rgba([30, 120, 200, 255]));
+        let mut cursor = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(wide)
+            .write_to(&mut cursor, image::ImageFormat::Png)
+            .unwrap();
+        fs::write(&img_path, cursor.into_inner()).unwrap();
+
+        let portrait = db
+            .create_book(&NewBookInput {
+                title: "Portrait Story".into(),
+                author: "Jordan".into(),
+                age_band: "4-7".into(),
+                page_count: 4,
+                trim: crate::models::TRIM_PORTRAIT_85X11.into(),
+            })
+            .unwrap();
+        for (i, p) in portrait.pages.iter().enumerate() {
+            db.save_page(&SavePageInput {
+                id: portrait.book.id.clone(),
+                page_id: p.id.clone(),
+                original_text: String::new(),
+                text: format!("Portrait page {}.", i + 1),
+                text_align: "left".into(),
+                font_size: "md".into(),
+                layout: "art-top".into(),
+                image_alt: "Blue wide".into(),
+                image_fit: "cover".into(),
+            })
+            .unwrap();
+        }
+        db.set_page_image(&portrait.book.id, &portrait.pages[0].id, &img_path)
+            .unwrap();
+        let portrait_pdf = build_pdf(&db, &db.get_book(&portrait.book.id).unwrap()).unwrap();
+        let portrait_str = String::from_utf8_lossy(&portrait_pdf);
+        assert!(portrait_str.contains("/MediaBox [0 0 612 792]"));
+
+        let trade = db
+            .create_book(&NewBookInput {
+                title: "Trade Story".into(),
+                author: "Jordan".into(),
+                age_band: "8-12".into(),
+                page_count: 4,
+                trim: crate::models::TRIM_TRADE_6X9.into(),
+            })
+            .unwrap();
+        for (i, p) in trade.pages.iter().enumerate() {
+            db.save_page(&SavePageInput {
+                id: trade.book.id.clone(),
+                page_id: p.id.clone(),
+                original_text: String::new(),
+                text: format!("Trade page {}.", i + 1),
+                text_align: "left".into(),
+                font_size: "md".into(),
+                layout: "text-only".into(),
+                image_alt: String::new(),
+                image_fit: "contain".into(),
+            })
+            .unwrap();
+        }
+        let trade_pdf = build_pdf(&db, &db.get_book(&trade.book.id).unwrap()).unwrap();
+        let trade_str = String::from_utf8_lossy(&trade_pdf);
+        assert!(trade_str.contains("/MediaBox [0 0 432 648]"));
     }
 }

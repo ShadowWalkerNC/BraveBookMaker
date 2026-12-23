@@ -8,7 +8,7 @@
     readCoverImage,
   } from "../api";
   import { toastError, toastSuccess } from "../toast.svelte";
-  import { FIXED_TRIM_LABEL, type Book } from "../types";
+  import { trimLabel, type Book } from "../types";
   import BookCard from "./BookCard.svelte";
   import SpineShelf from "./SpineShelf.svelte";
 
@@ -223,7 +223,7 @@
         <BookCard
           {book}
           coverUri={coverUris[book.id] ?? null}
-          trimLabel={book.trim === "square-8x8" ? FIXED_TRIM_LABEL : book.trim}
+          trimLabel={trimLabel(book.trim)}
           deleting={deletingId === book.id}
           exporting={exportingId === book.id}
           onOpen={() => onOpen(book)}

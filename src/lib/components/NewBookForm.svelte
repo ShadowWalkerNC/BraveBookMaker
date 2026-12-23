@@ -3,10 +3,11 @@
   import { toastError, toastSuccess } from "../toast.svelte";
   import {
     AGE_BANDS,
-    FIXED_TRIM_LABEL,
+    FIXED_TRIM_ID,
     PAGE_COUNT_DEFAULT,
     PAGE_COUNT_MAX,
     PAGE_COUNT_MIN,
+    TRIM_OPTIONS,
     type BookWithPages,
     type NewBookInput,
   } from "../types";
@@ -24,6 +25,7 @@
   let author = $state("");
   let age_band = $state<string>(AGE_BANDS[1]);
   let page_count = $state(PAGE_COUNT_DEFAULT);
+  let trim = $state<string>(FIXED_TRIM_ID);
   let errors = $state<BookInputErrors>({});
   let submitError = $state<string | null>(null);
   let saving = $state(false);
@@ -39,6 +41,7 @@
       author: author.trim(),
       age_band,
       page_count,
+      trim,
     };
     errors = validateBookInput(input);
     if (Object.keys(errors).length > 0) {
@@ -155,15 +158,24 @@
 
   <div class="field">
     <label for="book-trim">Trim size</label>
-    <input
+    <select
       id="book-trim"
       name="trim"
-      type="text"
-      readonly
-      value={FIXED_TRIM_LABEL}
-      aria-describedby="book-trim-hint"
-    />
-    <p class="hint" id="book-trim-hint">Square 8&times;8 in (ready for PDF and EPUB export).</p>
+      bind:value={trim}
+      onchange={() => {
+        if (errors.trim) errors = { ...errors, trim: undefined };
+      }}
+      aria-invalid={errors.trim ? "true" : undefined}
+      aria-describedby={errors.trim ? "book-trim-error" : "book-trim-hint"}
+    >
+      {#each TRIM_OPTIONS as opt (opt.id)}
+        <option value={opt.id}>{opt.label}</option>
+      {/each}
+    </select>
+    <p class="hint" id="book-trim-hint">Choose your page proportions for PDF and EPUB export.</p>
+    {#if errors.trim}
+      <p class="error" id="book-trim-error" role="alert">{errors.trim}</p>
+    {/if}
   </div>
 
   <div class="form-actions">

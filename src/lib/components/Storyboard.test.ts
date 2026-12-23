@@ -70,6 +70,7 @@ function makePages(count = 4, overrides: Partial<Page> = {}): Page[] {
     layout: "art-top" as const,
     image_file: null,
     image_alt: "",
+    image_fit: "contain" as const,
     ...overrides,
   }));
 }
@@ -225,6 +226,7 @@ describe("Storyboard", () => {
         title: "Lantern Meadow",
         author: "Nate",
         age_band: "4-7",
+        trim: "square-8x8",
         cover_color: COVER_COLORS[1],
         cover_alt: "A glowing lantern on green cloth",
       });
@@ -253,6 +255,72 @@ describe("Storyboard", () => {
     expect(editor.classList.contains("input-invalid")).toBe(true);
     expect(editor.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(editor);
+  });
+
+  it("toggles Fit / Fill image_fit and saves it with the page", async () => {
+    const pages = makePages(4);
+    pages[0] = { ...pages[0], image_file: "p1.png", image_alt: "Owl", image_fit: "contain" };
+    mockedApi.readPageImage.mockResolvedValue("data:image/png;base64,ART");
+    const { host } = await mountStoryboard({ book: makeBook(), pages });
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.querySelector(".art-frame img")).not.toBeNull();
+    });
+    const img = host.querySelector(".art-frame img")!;
+    expect(img.classList.contains("fit-contain")).toBe(true);
+
+    const fillBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Fill",
+    )!;
+    fillBtn.click();
+    flushSync();
+    expect(img.classList.contains("fit-cover")).toBe(true);
+
+    mockedApi.savePage.mockResolvedValue({ ...pages[0], image_fit: "cover" });
+    const saveBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Save page"),
+    )!;
+    saveBtn.click();
+
+    await vi.waitFor(() => {
+      expect(mockedApi.savePage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "book-1",
+          page_id: "page-1",
+          image_fit: "cover",
+        }),
+      );
+    });
+  });
+
+  it("supports Undo/Redo toolbar buttons and resets history on page switch", async () => {
+    const pages = makePages(4);
+    const { host } = await mountStoryboard({ book: makeBook(), pages });
+
+    const undoBtn = host.querySelector('button[aria-label="Undo"]') as HTMLButtonElement;
+    const redoBtn = host.querySelector('button[aria-label="Redo"]') as HTMLButtonElement;
+    const editor = host.querySelector("#storyboard-draft") as HTMLDivElement;
+
+    expect(undoBtn.disabled).toBe(true);
+    expect(redoBtn.disabled).toBe(true);
+
+    editor.textContent = "Updated first line.";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+
+    expect(undoBtn.disabled).toBe(false);
+    expect(redoBtn.disabled).toBe(true);
+
+    undoBtn.click();
+    flushSync();
+    expect(editor.textContent).toBe("Story page 1.");
+    expect(undoBtn.disabled).toBe(true);
+    expect(redoBtn.disabled).toBe(false);
+
+    redoBtn.click();
+    flushSync();
+    expect(editor.textContent).toBe("Updated first line.");
   });
 
   it("calls exportBackup when the Backup button is clicked", async () => {

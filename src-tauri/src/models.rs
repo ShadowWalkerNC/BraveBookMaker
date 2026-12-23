@@ -3,10 +3,14 @@
 use serde::{Deserialize, Serialize};
 
 pub const TRIM_SQUARE_8X8: &str = "square-8x8";
+pub const TRIM_PORTRAIT_85X11: &str = "portrait-8.5x11";
+pub const TRIM_TRADE_6X9: &str = "trade-6x9";
+pub const TRIMS: [&str; 3] = [TRIM_SQUARE_8X8, TRIM_PORTRAIT_85X11, TRIM_TRADE_6X9];
 pub const AGE_BANDS: [&str; 3] = ["0-3", "4-7", "8-12"];
 pub const TEXT_ALIGNS: [&str; 3] = ["left", "center", "right"];
 pub const FONT_SIZES: [&str; 3] = ["sm", "md", "lg"];
 pub const PAGE_LAYOUTS: [&str; 4] = ["art-top", "side-by-side", "full-bleed", "text-only"];
+pub const IMAGE_FITS: [&str; 2] = ["contain", "cover"];
 pub const DEFAULT_COVER_COLOR: &str = "#8c3f1d";
 #[allow(dead_code)]
 pub const COVER_COLORS: [&str; 6] = [
@@ -46,6 +50,7 @@ pub struct Page {
     pub layout: String,
     pub image_file: Option<String>,
     pub image_alt: String,
+    pub image_fit: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -60,6 +65,16 @@ pub struct NewBookInput {
     pub author: String,
     pub age_band: String,
     pub page_count: i64,
+    #[serde(default = "default_trim")]
+    pub trim: String,
+}
+
+fn default_trim() -> String {
+    TRIM_SQUARE_8X8.to_string()
+}
+
+fn default_image_fit() -> String {
+    "contain".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -68,6 +83,8 @@ pub struct UpdateBookInput {
     pub title: String,
     pub author: String,
     pub age_band: String,
+    #[serde(default = "default_trim")]
+    pub trim: String,
     pub cover_color: String,
     pub cover_alt: String,
 }
@@ -82,6 +99,8 @@ pub struct SavePageInput {
     pub font_size: String,
     pub layout: String,
     pub image_alt: String,
+    #[serde(default = "default_image_fit")]
+    pub image_fit: String,
 }
 
 fn validate_book_fields(title: &str, author: &str, age_band: &str) -> Result<(), String> {
@@ -114,10 +133,25 @@ fn validate_book_fields(title: &str, author: &str, age_band: &str) -> Result<(),
     Ok(())
 }
 
+pub fn validate_trim(trim: &str) -> Result<(), String> {
+    if !TRIMS.contains(&trim) {
+        return Err(format!("Trim size must be one of {}.", TRIMS.join(", ")));
+    }
+    Ok(())
+}
+
+pub fn validate_image_fit(image_fit: &str) -> Result<(), String> {
+    if !IMAGE_FITS.contains(&image_fit) {
+        return Err(format!("Image fit must be one of {}.", IMAGE_FITS.join(", ")));
+    }
+    Ok(())
+}
+
 /// Backend-side validation. Mirrors the frontend so bad input can never
 /// reach the database, even from a future caller.
 pub fn validate_input(input: &NewBookInput) -> Result<(), String> {
     validate_book_fields(&input.title, &input.author, &input.age_band)?;
+    validate_trim(&input.trim)?;
     if input.page_count < PAGE_COUNT_MIN || input.page_count > PAGE_COUNT_MAX {
         return Err(format!(
             "Page count must be {PAGE_COUNT_MIN}–{PAGE_COUNT_MAX}."
@@ -155,6 +189,7 @@ pub fn validate_update_book(input: &UpdateBookInput) -> Result<String, String> {
         return Err("Book not found.".to_string());
     }
     validate_book_fields(&input.title, &input.author, &input.age_band)?;
+    validate_trim(&input.trim)?;
     let normalized_color = validate_cover_color(&input.cover_color)?;
     validate_cover_alt(&input.cover_alt)?;
     Ok(normalized_color)

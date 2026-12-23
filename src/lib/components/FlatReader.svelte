@@ -157,7 +157,11 @@
     >
       {#if imageUri && current.layout !== "text-only"}
         <figure class="reader-art">
-          <img src={imageUri} alt={current.image_alt || "Page illustration"} />
+          <img
+            src={imageUri}
+            class={current.image_fit === "cover" ? "fit-cover" : "fit-contain"}
+            alt={current.image_alt || "Page illustration"}
+          />
         </figure>
       {/if}
 

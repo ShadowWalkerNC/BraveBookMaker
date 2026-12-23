@@ -124,8 +124,13 @@ fn render_page_xhtml(title: &str, page: &Page, image_href: Option<&str>) -> Stri
             } else {
                 page.image_alt.trim()
             });
+            let fit_class = if page.image_fit == "cover" {
+                "fit-cover"
+            } else {
+                "fit-contain"
+            };
             body.push_str(&format!(
-                "  <figure class=\"page-art\"><img src=\"{href}\" alt=\"{alt}\" /></figure>\n"
+                "  <figure class=\"page-art\"><img class=\"{fit_class}\" src=\"{href}\" alt=\"{alt}\" /></figure>\n"
             ));
         }
     }
@@ -216,6 +221,8 @@ pub(crate) fn build_epub(db: &Database, source: &BookWithPages) -> Result<Vec<u8
 .cover-age { margin: 0; font-style: italic; color: #6c5f50; }
 .page-art { margin: 0 0 1.25rem; text-align: center; }
 .page-art img { max-width: 100%; max-height: 22rem; border-radius: 6px; }
+.fit-contain { object-fit: contain; }
+.fit-cover { width: 100%; height: 18rem; object-fit: cover; }
 .layout-art-top .page-art { margin-bottom: 1.25rem; }
 .layout-side-by-side { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; align-items: start; }
 .layout-side-by-side .page-art { margin: 0; }
@@ -422,6 +429,7 @@ mod tests {
             author: "Jordan".into(),
             age_band: "4-7".into(),
             page_count: 4,
+            trim: crate::models::TRIM_SQUARE_8X8.into(),
         };
         let book = db.create_book(&input).unwrap();
         db.update_book(&UpdateBookInput {
@@ -429,6 +437,7 @@ mod tests {
             title: "Fox & Owl".into(),
             author: "Jordan".into(),
             age_band: "4-7".into(),
+            trim: crate::models::TRIM_SQUARE_8X8.into(),
             cover_color: "#334b76".into(),
             cover_alt: "Fox and owl cover".into(),
         })
@@ -448,6 +457,7 @@ mod tests {
                 font_size: "lg".into(),
                 layout: PAGE_LAYOUTS[i].into(),
                 image_alt: "Blue square".into(),
+                image_fit: if i == 0 { "cover" } else { "contain" }.into(),
             })
             .unwrap();
             // Attach image to page 1 (art-top) and page 4 (text-only) to verify text-only suppresses it.
@@ -508,6 +518,7 @@ mod tests {
         assert!(p1.contains("2 &lt; 3"));
         assert!(p1.contains("align-center"));
         assert!(p1.contains("layout-art-top"));
+        assert!(p1.contains("fit-cover"));
         assert!(p1.contains("images/page-001.png"));
 
         let mut p4 = String::new();

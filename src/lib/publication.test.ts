@@ -30,6 +30,7 @@ describe("toPublication", () => {
           layout: "side-by-side",
           image_file: "img2.png",
           image_alt: "Hill at night",
+          image_fit: "cover",
         },
         {
           id: "p-1",
@@ -40,6 +41,7 @@ describe("toPublication", () => {
           layout: "art-top",
           image_file: null,
           image_alt: "",
+          image_fit: "contain",
         },
       ],
     };
@@ -60,6 +62,7 @@ describe("toPublication", () => {
         layout: "art-top",
         image_file: null,
         image_alt: "",
+        image_fit: "contain",
       },
       {
         id: "p-2",
@@ -69,6 +72,7 @@ describe("toPublication", () => {
         layout: "side-by-side",
         image_file: "img2.png",
         image_alt: "Hill at night",
+        image_fit: "cover",
       },
     ]);
   });

@@ -5,13 +5,16 @@ import {
   PAGE_COUNT_MAX,
   PAGE_COUNT_MIN,
   TITLE_MAX_CHARS,
+  TRIM_IDS,
   type NewBookInput,
   type UpdateBookInput,
 } from "./types";
 
-export type BookInputErrors = Partial<Record<"title" | "author" | "age_band" | "page_count", string>>;
+export type BookInputErrors = Partial<
+  Record<"title" | "author" | "age_band" | "page_count" | "trim", string>
+>;
 export type UpdateBookErrors = Partial<
-  Record<"title" | "author" | "age_band" | "cover_color" | "cover_alt", string>
+  Record<"title" | "author" | "age_band" | "trim" | "cover_color" | "cover_alt", string>
 >;
 
 /** Reject HTML-like tags and javascript: URLs while allowing prose like "2 < 3" or "x < y". */
@@ -52,12 +55,19 @@ export function validateBookInput(input: NewBookInput): BookInputErrors {
   if (!(AGE_BANDS as readonly string[]).includes(input.age_band)) {
     errors.age_band = `Age band must be one of ${AGE_BANDS.join(", ")}.`;
   }
+
+  if (!(TRIM_IDS as readonly string[]).includes(input.trim)) {
+    errors.trim = `Trim size must be one of ${TRIM_IDS.join(", ")}.`;
+  }
   if (
     !Number.isInteger(input.page_count) ||
     input.page_count < PAGE_COUNT_MIN ||
     input.page_count > PAGE_COUNT_MAX
   ) {
     errors.page_count = `Page count must be ${PAGE_COUNT_MIN}\u2013${PAGE_COUNT_MAX}.`;
+  }
+  if (!(TRIM_IDS as readonly string[]).includes(input.trim)) {
+    errors.trim = `Trim size must be one of ${TRIM_IDS.join(", ")}.`;
   }
   return errors;
 }
@@ -88,6 +98,10 @@ export function validateUpdateBookInput(input: UpdateBookInput): UpdateBookError
     errors.age_band = `Age band must be one of ${AGE_BANDS.join(", ")}.`;
   }
 
+  if (!(TRIM_IDS as readonly string[]).includes(input.trim)) {
+    errors.trim = `Trim size must be one of ${TRIM_IDS.join(", ")}.`;
+  }
+
   if (!isValidCoverColor(input.cover_color)) {
     errors.cover_color = "Cover color must be a valid hex color (#RRGGBB).";
   }
@@ -98,6 +112,9 @@ export function validateUpdateBookInput(input: UpdateBookInput): UpdateBookError
     errors.cover_alt = "Cover description must be plain text, without HTML or executable links.";
   }
 
+  if (!(TRIM_IDS as readonly string[]).includes(input.trim)) {
+    errors.trim = `Trim size must be one of ${TRIM_IDS.join(", ")}.`;
+  }
   return errors;
 }
 

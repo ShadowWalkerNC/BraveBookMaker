@@ -48,7 +48,7 @@ describe("api commands", () => {
   });
 
   it("createBook passes the whole input object", async () => {
-    const input = { title: "T", author: "A", age_band: "0-3", page_count: 8 };
+    const input = { title: "T", author: "A", age_band: "0-3", page_count: 8, trim: "square-8x8" };
     mockedInvoke.mockResolvedValue({ book: {}, pages: [] });
     await createBook(input);
     expect(mockedInvoke).toHaveBeenCalledWith("create_book", { input });
@@ -64,6 +64,7 @@ describe("api commands", () => {
       font_size: "lg" as const,
       layout: "art-top" as const,
       image_alt: "A sunny hill",
+      image_fit: "cover" as const,
     };
     const result = {
       id: "page-uuid-2",
@@ -74,6 +75,7 @@ describe("api commands", () => {
       layout: "art-top",
       image_file: null,
       image_alt: "A sunny hill",
+      image_fit: "cover",
     };
     mockedInvoke.mockResolvedValue(result);
     await expect(savePage(input)).resolves.toEqual(result);
@@ -86,6 +88,7 @@ describe("api commands", () => {
       title: "Updated Title",
       author: "Updated Author",
       age_band: "4-7",
+      trim: "portrait-8.5x11",
       cover_color: "#2a5c4f",
       cover_alt: "Green forest cover",
     };

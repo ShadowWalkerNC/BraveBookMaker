@@ -13,6 +13,7 @@ const valid: NewBookInput = {
   author: "Nate",
   age_band: "4-7",
   page_count: 12,
+  trim: "square-8x8",
 };
 
 describe("containsMarkup", () => {
@@ -58,6 +59,13 @@ describe("validateBookInput", () => {
     expect(validateBookInput({ ...valid, page_count: 4 })).not.toHaveProperty("page_count");
     expect(validateBookInput({ ...valid, page_count: 64 })).not.toHaveProperty("page_count");
   });
+
+  it("accepts only supported trim sizes", () => {
+    for (const trim of ["square-8x8", "portrait-8.5x11", "trade-6x9"]) {
+      expect(validateBookInput({ ...valid, trim })).not.toHaveProperty("trim");
+    }
+    expect(validateBookInput({ ...valid, trim: "poster-24x36" })).toHaveProperty("trim");
+  });
 });
 
 describe("isValidCoverColor", () => {
@@ -77,6 +85,7 @@ describe("validateUpdateBookInput", () => {
     title: "Moon Boat",
     author: "Nate",
     age_band: "4-7",
+    trim: "square-8x8",
     cover_color: "#8c3f1d",
     cover_alt: "A wooden boat under a silver moon",
   };
@@ -93,6 +102,8 @@ describe("validateUpdateBookInput", () => {
       "author",
     );
     expect(validateUpdateBookInput({ ...validUpdate, age_band: "13+" })).toHaveProperty("age_band");
+    expect(validateUpdateBookInput({ ...validUpdate, trim: "unknown-trim" })).toHaveProperty("trim");
+    expect(validateUpdateBookInput({ ...validUpdate, trim: "trade-6x9" })).not.toHaveProperty("trim");
   });
 
   it("rejects invalid cover_color and overlong or markup cover_alt", () => {

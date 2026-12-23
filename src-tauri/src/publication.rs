@@ -6,8 +6,8 @@
 
 use crate::models::{
     AGE_BANDS, AUTHOR_MAX_CHARS, BookWithPages, DEFAULT_COVER_COLOR, PAGE_COUNT_MAX,
-    PAGE_COUNT_MIN, TITLE_MAX_CHARS, TRIM_SQUARE_8X8, validate_cover_alt, validate_cover_color,
-    validate_formatting, validate_layout,
+    PAGE_COUNT_MIN, TITLE_MAX_CHARS, validate_cover_alt, validate_cover_color,
+    validate_formatting, validate_image_fit, validate_layout, validate_trim,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -67,6 +67,10 @@ fn default_layout() -> String {
     "art-top".to_string()
 }
 
+fn default_image_fit() -> String {
+    "contain".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub(crate) struct PublicationPage {
     pub id: String,
@@ -79,6 +83,8 @@ pub(crate) struct PublicationPage {
     pub layout: String,
     #[serde(default)]
     pub image_alt: String,
+    #[serde(default = "default_image_fit")]
+    pub image_fit: String,
 }
 
 pub(crate) fn blank(text: &str) -> bool {
@@ -137,9 +143,7 @@ pub(crate) fn validate_metadata(pub_data: &Publication) -> Result<(), String> {
     if !AGE_BANDS.contains(&pub_data.age_band.as_str()) {
         return Err(format!("Age band must be one of {}.", AGE_BANDS.join(", ")));
     }
-    if pub_data.trim != TRIM_SQUARE_8X8 {
-        return Err(format!("Unsupported trim size: {}.", pub_data.trim));
-    }
+    validate_trim(&pub_data.trim)?;
     validate_cover_color(&pub_data.cover_color)?;
     validate_cover_alt(&pub_data.cover_alt)?;
     if !pub_data.assets.is_empty() {
@@ -177,6 +181,8 @@ pub(crate) fn validate_metadata(pub_data: &Publication) -> Result<(), String> {
             .map_err(|e| format!("Page {number}: {e}"))?;
         validate_layout(&page.layout)
             .map_err(|e| format!("Page {number}: {e}"))?;
+        validate_image_fit(&page.image_fit)
+            .map_err(|e| format!("Page {number}: {e}"))?;
     }
     Ok(())
 }
@@ -202,6 +208,7 @@ pub(crate) fn from_book(source: &BookWithPages) -> Result<Publication, String> {
             font_size: page.font_size.clone(),
             layout: page.layout.clone(),
             image_alt: page.image_alt.clone(),
+            image_fit: page.image_fit.clone(),
         });
     }
     let pub_data = Publication {
@@ -285,7 +292,7 @@ pub(crate) fn load_from_path(path: &Path) -> Result<Publication, String> {
 mod tests {
     use super::*;
     use crate::db::{self, Database};
-    use crate::models::NewBookInput;
+    use crate::models::{NewBookInput, TRIM_SQUARE_8X8};
 
     #[test]
     fn round_trips_full_metadata_and_persistent_page_ids() {
@@ -296,6 +303,7 @@ mod tests {
             author: "Jordan".into(),
             age_band: "4-7".into(),
             page_count: 4,
+            trim: TRIM_SQUARE_8X8.into(),
         };
         let mut book = database.create_book(&input).unwrap();
         for page in &book.pages {
