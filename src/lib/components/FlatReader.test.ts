@@ -12,6 +12,7 @@ vi.mock("svelte/internal/init-operations", () =>
 vi.mock("../api", () => ({
   readCoverImage: vi.fn(),
   readPageImage: vi.fn(),
+  readPageAudio: vi.fn(),
 }));
 
 import * as api from "../api";
@@ -44,6 +45,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         image_file: "p1.png",
         image_alt: "Owl under stars",
         image_fit: "cover",
+        audio_file: "p1-audio.wav",
       },
       {
         id: "p2",
@@ -54,6 +56,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         image_file: "p2.png",
         image_alt: "River scene",
         image_fit: "contain",
+        audio_file: null,
       },
       {
         id: "p3",
@@ -64,6 +67,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         image_file: "p3.png",
         image_alt: "Valley scene",
         image_fit: "cover",
+        audio_file: null,
       },
       {
         id: "p4",
@@ -74,6 +78,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         image_file: "p4-ignored.png",
         image_alt: "Should not render on text-only",
         image_fit: "contain",
+        audio_file: null,
       },
     ],
     assets: [],
@@ -100,6 +105,7 @@ beforeEach(() => {
   mockedApi.readPageImage.mockImplementation(async (_bookId, pageId) => {
     return `data:image/png;base64,PAGE_${pageId}`;
   });
+  mockedApi.readPageAudio.mockResolvedValue("data:audio/wav;base64,UklGRg==");
 });
 
 afterEach(() => {
@@ -163,10 +169,20 @@ describe("FlatReader", () => {
       const artImg = host.querySelector(".reader-art img");
       expect(artImg?.getAttribute("src")).toBe("data:image/png;base64,PAGE_p1");
       expect(artImg?.classList.contains("fit-cover")).toBe(true);
+      expect(host.querySelector(".reader-audio-bar audio")?.getAttribute("src")).toBe(
+        "data:audio/wav;base64,UklGRg==",
+      );
     });
 
-    // Page 2: side-by-side
-    getNavButtons().next.click();
+    // Toggle Auto-turn pages and verify ended event advances to page 2
+    const autoBtn = Array.from(host.querySelectorAll(".reader-audio-bar button")).find((b) =>
+      b.textContent?.includes("Auto-turn"),
+    ) as HTMLButtonElement;
+    expect(autoBtn.getAttribute("aria-pressed")).toBe("false");
+    autoBtn.click();
+    flushSync();
+    expect(autoBtn.getAttribute("aria-pressed")).toBe("true");
+    host.querySelector(".reader-audio-bar audio")?.dispatchEvent(new Event("ended"));
     flushSync();
     expect(host.querySelector(".reader-count")?.textContent?.trim()).toBe("Page 2 of 4");
     expect(host.querySelector(".reader-page.reader-layout-side-by-side")).not.toBeNull();

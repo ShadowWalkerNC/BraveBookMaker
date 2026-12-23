@@ -31,6 +31,7 @@ describe("toPublication", () => {
           image_file: "img2.png",
           image_alt: "Hill at night",
           image_fit: "cover",
+          audio_file: "p2-audio.wav",
         },
         {
           id: "p-1",
@@ -42,6 +43,7 @@ describe("toPublication", () => {
           image_file: null,
           image_alt: "",
           image_fit: "contain",
+          audio_file: null,
         },
       ],
     };
@@ -63,6 +65,7 @@ describe("toPublication", () => {
         image_file: null,
         image_alt: "",
         image_fit: "contain",
+        audio_file: null,
       },
       {
         id: "p-2",
@@ -73,6 +76,7 @@ describe("toPublication", () => {
         image_file: "img2.png",
         image_alt: "Hill at night",
         image_fit: "cover",
+        audio_file: "p2-audio.wav",
       },
     ]);
   });

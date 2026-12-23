@@ -1,24 +1,25 @@
 # Pagemaster
 
-**A local-first children's picture-book studio for Windows x64 (Version 1.5).** Authors bring their own human-written stories and illustrations, compose spreads in a live WYSIWYG storyboard, customize cloth-bound or illustrated covers, choose book trim sizes, export print-ready PDFs, EPUB 3 eBooks, and lossless `.pagemaster` backups, and read offline through either an animated CSS/SVG spine shelf or an accessible layout-aware reader.
+**A local-first children's picture-book studio for Windows x64 (Version 2.0-A).** Authors bring their own human-written stories, illustrations, and read-aloud narration recordings, compose spreads in a live WYSIWYG storyboard, customize cloth-bound or illustrated covers, choose book trim sizes, export print-ready PDFs, EPUB 3 eBooks, and lossless `.pagemaster` backups, and read offline through either an animated CSS/SVG spine shelf or an accessible layout-aware audiobook reader.
 
 No account, no GPU required, no network calls, and no cloud uploads.
 
 ## Features (`pagemaster/release1`)
 
-- **Local-first desktop app:** Tauri 2 + WebView2, Svelte 5 + TypeScript + Vite, bundled `rusqlite` (SQLite with WAL, `busy_timeout`, foreign keys, safe in-place schema migration `PRAGMA user_version = 2`, local asset storage, and a seed-once read-only sample book).
+- **Local-first desktop app:** Tauri 2 + WebView2, Svelte 5 + TypeScript + Vite, bundled `rusqlite` (SQLite with WAL, `busy_timeout`, foreign keys, safe in-place schema migration `PRAGMA user_version = 3`, local asset storage, and a seed-once read-only sample book).
 - **Human-authored WYSIWYG Storyboard:**
   - Create books (4–64 pages) in **3 trim sizes** (`Square 8×8 in`, `Portrait 8.5×11 in`, `Trade 6×9 in`) and customize **Cover & Book Settings** (Title, Author, Age Band, Trim Size, 6 cloth cover colors, PNG/JPG/WebP cover image, and cover alt text).
   - Live `contenteditable` **WYSIWYG editor** (`# Heading`, `**bold**`, `*italic*`, alignment, and font size `sm`/`md`/`lg`) built via safe DOM nodes (zero `{@html}`, plain-text paste, zero raw markdown tokens shown while editing), with **per-page Undo/Redo** (50-entry stack, toolbar buttons, `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z`).
   - Choose from **4 per-page layouts** (`Art Top`, `Side-by-Side`, `Full-Bleed`, `Text Only`) updating the live spread immediately.
   - Attach magic-byte validated PNG/JPG/WebP page illustrations (`<= 10 MiB` each) with alt text and a **Fit / Fill** (`contain` / `cover`) toggle, add/delete/reorder pages while preserving persistent page UUIDs, and guard unsaved drafts on navigation and OS window close.
+  - **Offline Read-Aloud Narration (per page):** Record directly via native `MediaRecorder` (with live timer & graceful mic-unavailable fallback) or import local WAV, MP3, OGG, M4A, or WebM audio (`<= 15 MiB`, magic-byte validated) with inline preview and removal.
 - **Portable `.pagemaster` Backup, PDF & EPUB 3 Export:**
-  - **Lossless `.pagemaster` v2 ZIP backup:** Bundles `manifest.json` (book metadata, trim, cover settings, ordered pages, layouts, image fit, formatting) plus `assets/cover.<ext>` and `assets/<page_uuid>.<ext>`. Import auto-detects `.pagemaster` ZIPs and legacy v1 `.json` publications, validates magic-byte PNG/JPG/WebP images, rejects duplicate entries/traversal/zip-bombs (`100 MiB` cumulative cap), and remaps colliding IDs cleanly.
+  - **Lossless `.pagemaster` v2 ZIP backup:** Bundles `manifest.json` (book metadata, trim, cover settings, ordered pages, layouts, image fit, formatting) plus `assets/cover.<ext>`, `assets/<page_uuid>.<ext>`, and `assets/<page_uuid>-audio.<ext>`. Import auto-detects `.pagemaster` ZIPs and legacy v1 `.json` publications, validates magic-byte images & audio, rejects duplicate entries/traversal/zip-bombs (`150 MiB` cumulative cap, `196` max entries), and remaps colliding IDs cleanly.
   - **PDF (`576×576`, `612×792`, or `432×648 pt`):** Real PDF 1.4 export matching the selected trim size, with `flate2`-compressed cover and page illustrations (center-cropped for `cover`/Fill), cloth cover accent, and all 4 page layouts.
   - **EPUB 3:** Valid EPUB 3 package with `OEBPS/cover.xhtml`, `properties="cover-image"`, layout-aware XHTML/CSS (`layout-*`), `fit-contain` / `fit-cover` image sizing, and `text-only` illustration suppression.
 - **Cover Showcase & Layout-Aware Reader:**
   - **Spine shelf** and **Accessible list** cards show cover thumbnails or cloth-bound covers (`cover_color`) alongside completion progress bars.
-  - **`FlatReader`** opens on **Cover Page (Page 0)** and renders every story spread with its saved layout, formatting, and illustration (`ArrowLeft`/`ArrowRight`/`Esc`, touch swipe).
+  - **`FlatReader`** opens on **Cover Page (Page 0)** and renders every story spread with its saved layout, formatting, illustration, and **Read-Aloud Audio Bar** (Play/Pause, `<audio controls>`, **Auto-turn pages** toggle, `ArrowLeft`/`ArrowRight`/`Esc`, touch swipe).
 - **Accessibility contract:** `18px` body text, `48px` primary actions and inputs, visible `:focus-visible` outlines, skip link, keyboard operability, `200%` zoom reflow under `40rem`, and `prefers-reduced-motion` support.
 - **Strict offline boundary & human authorship:** `src-tauri/capabilities/default.json` grants `permissions: []`, `src-tauri/tauri.conf.json` enforces strict CSP (`default-src 'self'`), CI/cargo checks enforce zero network crates, and zero AI story, script, or curriculum writing is included.
 

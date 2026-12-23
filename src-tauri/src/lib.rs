@@ -6,6 +6,7 @@ mod models;
 mod publication;
 mod richtext;
 
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use db::{Database, db_path};
 use models::{Book, BookWithPages, NewBookInput, Page, SavePageInput, UpdateBookInput};
 use std::sync::{
@@ -191,6 +192,76 @@ async fn read_page_image(
 ) -> Result<Option<String>, String> {
     let db = state.inner().clone();
     run_blocking(move || db.read_page_image_data_uri(&id, &page_id)).await
+}
+
+#[tauri::command]
+async fn pick_page_audio(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    state: State<'_, Database>,
+    id: String,
+    page_id: String,
+) -> Result<Option<Page>, String> {
+    let selected = run_blocking(move || {
+        Ok(app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title("Choose Page Narration Audio")
+            .add_filter(
+                "Audio (WAV, MP3, OGG, M4A, WebM)",
+                &["wav", "mp3", "ogg", "m4a", "webm"],
+            )
+            .blocking_pick_file())
+    })
+    .await?;
+
+    let Some(file_path) = selected else {
+        return Ok(None);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|e| format!("Could not open the selected audio location: {e}"))?;
+    let db = state.inner().clone();
+    let updated = run_blocking(move || db.set_page_audio(&id, &page_id, &path)).await?;
+    Ok(Some(updated))
+}
+
+#[tauri::command]
+async fn save_page_audio_bytes(
+    state: State<'_, Database>,
+    id: String,
+    page_id: String,
+    audio_base64: String,
+) -> Result<Page, String> {
+    let db = state.inner().clone();
+    run_blocking(move || {
+        let bytes = BASE64
+            .decode(audio_base64.trim())
+            .map_err(|_| "Could not decode recorded audio data.".to_string())?;
+        db.set_page_audio_bytes(&id, &page_id, &bytes)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn remove_page_audio(
+    state: State<'_, Database>,
+    id: String,
+    page_id: String,
+) -> Result<Page, String> {
+    let db = state.inner().clone();
+    run_blocking(move || db.remove_page_audio(&id, &page_id)).await
+}
+
+#[tauri::command]
+async fn read_page_audio(
+    state: State<'_, Database>,
+    id: String,
+    page_id: String,
+) -> Result<Option<String>, String> {
+    let db = state.inner().clone();
+    run_blocking(move || db.read_page_audio_data_uri(&id, &page_id)).await
 }
 
 #[tauri::command]
@@ -497,6 +568,10 @@ pub fn run() {
             pick_page_image,
             remove_page_image,
             read_page_image,
+            pick_page_audio,
+            save_page_audio_bytes,
+            remove_page_audio,
+            read_page_audio,
             add_page,
             delete_page,
             reorder_page,

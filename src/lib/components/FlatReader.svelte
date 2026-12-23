@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { readCoverImage, readPageImage } from "../api";
+  import { readCoverImage, readPageAudio, readPageImage } from "../api";
   import { parseStoryBlocks } from "../richtext";
   import type { Publication } from "../types";
 
@@ -15,6 +15,11 @@
   let index = $state(0);
   let coverUri = $state<string | null>(null);
   let imageUri = $state<string | null>(null);
+  let audioUri = $state<string | null>(null);
+  let audioEl = $state<HTMLAudioElement | null>(null);
+  let isPlaying = $state(false);
+  let autoAdvance = $state(false);
+  let pendingAutoPlay = false;
   let touchStartX = $state<number | null>(null);
   let touchStartY = $state<number | null>(null);
 
@@ -69,18 +74,88 @@
     };
   });
 
+  // Load story page narration audio and reset playback on page turn.
+  $effect(() => {
+    const page = current;
+    isPlaying = false;
+    if (audioEl) {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+    }
+    if (!page || !page.audio_file) {
+      audioUri = null;
+      pendingAutoPlay = false;
+      return;
+    }
+    let active = true;
+    readPageAudio(publication.id, page.id)
+      .then((uri) => {
+        if (!active) return;
+        audioUri = uri;
+        if (uri && pendingAutoPlay) {
+          pendingAutoPlay = false;
+          requestAnimationFrame(() => {
+            void audioEl?.play().catch(() => {});
+          });
+        }
+      })
+      .catch(() => {
+        if (active) {
+          audioUri = null;
+          pendingAutoPlay = false;
+        }
+      });
+    return () => {
+      active = false;
+    };
+  });
+
+  function stopAudio() {
+    pendingAutoPlay = false;
+    if (audioEl) {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+    }
+    isPlaying = false;
+  }
+
+  function togglePlay() {
+    if (!audioEl) return;
+    if (audioEl.paused) {
+      void audioEl.play().catch(() => {});
+    } else {
+      audioEl.pause();
+    }
+  }
+
+  function handleAudioEnded() {
+    isPlaying = false;
+    if (autoAdvance && index < pageCount) {
+      pendingAutoPlay = true;
+      index += 1;
+    }
+  }
+
   function prev() {
-    if (index > 0) index -= 1;
+    if (index > 0) {
+      stopAudio();
+      index -= 1;
+    }
   }
 
   function next() {
-    if (index < pageCount) index += 1;
+    if (index < pageCount) {
+      stopAudio();
+      index += 1;
+    }
   }
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.defaultPrevented) return;
-    if (event.key === "Escape") onBack();
-    else if (event.key === "ArrowLeft") prev();
+    if (event.key === "Escape") {
+      stopAudio();
+      onBack();
+    } else if (event.key === "ArrowLeft") prev();
     else if (event.key === "ArrowRight") next();
   }
 
@@ -190,6 +265,32 @@
           <p class="page-empty">This page has no story text yet.</p>
         {/if}
       </div>
+    </div>
+  {/if}
+
+  {#if !isCover && audioUri}
+    <div class="reader-audio-bar" role="region" aria-label="Read-aloud narration">
+      <button type="button" class="btn btn-primary btn-compact" onclick={togglePlay}>
+        {isPlaying ? "Pause" : "Play"}
+      </button>
+      <audio
+        bind:this={audioEl}
+        controls
+        src={audioUri}
+        aria-label={`Narration for page ${index}`}
+        onplay={() => (isPlaying = true)}
+        onpause={() => (isPlaying = false)}
+        onended={handleAudioEnded}
+      ></audio>
+      <button
+        type="button"
+        class="btn btn-secondary btn-compact"
+        class:is-pressed={autoAdvance}
+        aria-pressed={autoAdvance}
+        onclick={() => (autoAdvance = !autoAdvance)}
+      >
+        Auto-turn pages
+      </button>
     </div>
   {/if}
 

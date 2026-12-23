@@ -64,6 +64,7 @@ export interface Page {
   image_file: string | null;
   image_alt: string;
   image_fit: ImageFit;
+  audio_file: string | null;
 }
 
 export interface BookWithPages {
@@ -111,6 +112,7 @@ export interface PublicationPage {
   image_file: string | null;
   image_alt: string;
   image_fit: ImageFit;
+  audio_file: string | null;
 }
 
 export interface Publication {

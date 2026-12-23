@@ -9,13 +9,17 @@
     exportPdf,
     getBook,
     pickCoverImage,
+    pickPageAudio,
     pickPageImage,
     readCoverImage,
+    readPageAudio,
     readPageImage,
     removeCoverImage,
+    removePageAudio,
     removePageImage,
     reorderPage,
     savePage,
+    savePageAudioBytes,
     setDirtyState,
     updateBook,
   } from "../api";
@@ -88,6 +92,15 @@
   let imageFit = $state<ImageFit>("contain");
   let imageAlt = $state("");
   let imageUri = $state<string | null>(null);
+  let audioUri = $state<string | null>(null);
+  let isRecording = $state(false);
+  let recordSeconds = $state(0);
+  let audioBusy = $state(false);
+  let mediaRecorder: MediaRecorder | null = null;
+  let mediaStream: MediaStream | null = null;
+  let recordChunks: Blob[] = [];
+  let recordTimer: ReturnType<typeof setInterval> | null = null;
+  let recordAborted = false;
   let formatState = $state<FormatState>({ bold: false, italic: false, heading: false });
   let historyState = $state<HistoryState>({ canUndo: false, canRedo: false });
 
@@ -211,6 +224,35 @@
       });
     return () => {
       active = false;
+    };
+  });
+
+  // Load current page's read-aloud narration audio data URI (CSP-safe).
+  $effect(() => {
+    const book = loaded;
+    const page = selectedPage;
+    stopRecording(true);
+    if (!book || !page || !page.audio_file) {
+      audioUri = null;
+      return;
+    }
+    let active = true;
+    readPageAudio(book.book.id, page.id)
+      .then((uri) => {
+        if (active) audioUri = uri;
+      })
+      .catch(() => {
+        if (active) audioUri = null;
+      });
+    return () => {
+      active = false;
+    };
+  });
+
+  // Always stop microphone tracks on unmount.
+  $effect(() => {
+    return () => {
+      stopRecording(true);
     };
   });
 
@@ -517,6 +559,178 @@
       toastError(msg);
     } finally {
       busy = false;
+    }
+  }
+
+  function formatDuration(secs: number): string {
+    const m = Math.floor(secs / 60);
+    const s = secs % 60;
+    return `${m}:${String(s).padStart(2, "0")}`;
+  }
+
+  function stopRecording(discard = false) {
+    if (recordTimer) {
+      clearInterval(recordTimer);
+      recordTimer = null;
+    }
+    if (discard) {
+      recordAborted = true;
+    }
+    if (mediaRecorder && mediaRecorder.state !== "inactive") {
+      try {
+        mediaRecorder.stop();
+      } catch {
+        // Ignore stop errors during teardown.
+      }
+    }
+    if (mediaStream) {
+      for (const track of mediaStream.getTracks()) {
+        track.stop();
+      }
+      mediaStream = null;
+    }
+    isRecording = false;
+  }
+
+  function blobToBase64(blob: Blob): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const comma = result.indexOf(",");
+        resolve(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => reject(new Error("Could not read recorded audio."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function handleToggleRecord() {
+    if (!loaded || !selectedPage || busy || audioBusy || isSample) return;
+    if (isRecording) {
+      stopRecording(false);
+      return;
+    }
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === "undefined"
+    ) {
+      toastError("Microphone recording is not available on this device. Use Import Audio instead.");
+      return;
+    }
+    const targetBookId = loaded.book.id;
+    const targetPageId = selectedPage.id;
+    const targetPosition = selectedPage.position;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStream = stream;
+      recordChunks = [];
+      recordAborted = false;
+      recordSeconds = 0;
+
+      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+      const mimeType = preferred.find((m) =>
+        typeof MediaRecorder.isTypeSupported === "function"
+          ? MediaRecorder.isTypeSupported(m)
+          : false,
+      );
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      mediaRecorder = recorder;
+
+      recorder.ondataavailable = (ev: BlobEvent) => {
+        if (ev.data && ev.data.size > 0) recordChunks.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        if (mediaStream) {
+          for (const track of mediaStream.getTracks()) track.stop();
+          mediaStream = null;
+        }
+        mediaRecorder = null;
+        isRecording = false;
+        if (recordTimer) {
+          clearInterval(recordTimer);
+          recordTimer = null;
+        }
+        if (recordAborted || recordChunks.length === 0) {
+          recordChunks = [];
+          return;
+        }
+        const blob = new Blob(recordChunks, {
+          type: recorder.mimeType || mimeType || "audio/webm",
+        });
+        recordChunks = [];
+        audioBusy = true;
+        try {
+          const b64 = await blobToBase64(blob);
+          const updated = await savePageAudioBytes(targetBookId, targetPageId, b64);
+          if (loaded && loaded.book.id === targetBookId) {
+            loaded = {
+              ...loaded,
+              pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
+            };
+          }
+          if (selectedPageId === targetPageId) {
+            audioUri = await readPageAudio(targetBookId, targetPageId);
+          }
+          toastSuccess(`Saved narration for Page ${targetPosition}.`);
+        } catch (e: unknown) {
+          toastError(e instanceof Error ? e.message : String(e));
+        } finally {
+          audioBusy = false;
+        }
+      };
+
+      recorder.start();
+      isRecording = true;
+      recordTimer = setInterval(() => {
+        recordSeconds += 1;
+      }, 1000);
+    } catch {
+      stopRecording(true);
+      toastError("Microphone access denied or unavailable. Use Import Audio instead.");
+    }
+  }
+
+  async function handlePickAudio() {
+    if (!loaded || !selectedPage || busy || audioBusy || isSample) return;
+    audioBusy = true;
+    try {
+      const updated = await pickPageAudio(loaded.book.id, selectedPage.id);
+      if (updated) {
+        loaded = {
+          ...loaded,
+          pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
+        };
+        audioUri = await readPageAudio(loaded.book.id, updated.id);
+        toastSuccess(`Added narration audio to Page ${updated.position}.`);
+      }
+    } catch (e: unknown) {
+      toastError(e instanceof Error ? e.message : String(e));
+    } finally {
+      audioBusy = false;
+    }
+  }
+
+  async function handleRemoveAudio() {
+    if (!loaded || !selectedPage || busy || audioBusy || isSample || !selectedPage.audio_file) {
+      return;
+    }
+    audioBusy = true;
+    try {
+      const updated = await removePageAudio(loaded.book.id, selectedPage.id);
+      loaded = {
+        ...loaded,
+        pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
+      };
+      audioUri = null;
+      toastSuccess(`Removed narration audio from Page ${updated.position}.`);
+    } catch (e: unknown) {
+      toastError(e instanceof Error ? e.message : String(e));
+    } finally {
+      audioBusy = false;
     }
   }
 
@@ -1048,6 +1262,48 @@
         </div>
       </section>
     </div>
+
+    <!-- Read-Aloud Page Narration Bar (local recording & audio import) -->
+    <section class="narration-bar" aria-label={`Page ${selectedPage.position} read-aloud narration`}>
+      <span class="pane-label">Read-Aloud Narration (Page {selectedPage.position})</span>
+      <div class="narration-controls">
+        <button
+          type="button"
+          class="btn btn-compact"
+          class:btn-danger={isRecording}
+          class:btn-secondary={!isRecording}
+          onclick={handleToggleRecord}
+          disabled={busy || audioBusy}
+        >
+          {#if isRecording}
+            &#9632; Stop ({formatDuration(recordSeconds)})
+          {:else}
+            &#9679; Record
+          {/if}
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary btn-compact"
+          onclick={handlePickAudio}
+          disabled={busy || audioBusy || isRecording}
+        >
+          Import Audio
+        </button>
+        {#if audioUri}
+          <audio controls src={audioUri} aria-label="Page narration preview"></audio>
+          <button
+            type="button"
+            class="btn btn-danger btn-compact"
+            onclick={handleRemoveAudio}
+            disabled={busy || audioBusy || isRecording}
+          >
+            Remove Audio
+          </button>
+        {:else if !isRecording}
+          <span class="narration-hint">WAV, MP3, OGG, M4A, or WebM &middot; stays local</span>
+        {/if}
+      </div>
+    </section>
 
     <!-- Zone 3: Fixed Bottom Page Navigation & Progress Strip -->
     <footer class="builder-dock" aria-label="Page navigation">

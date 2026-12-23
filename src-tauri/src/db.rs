@@ -24,6 +24,7 @@ pub const DB_FILE_NAME: &str = "pagemaster.db";
 const META_SAMPLE_SEEDED: &str = "sample_seeded";
 pub(crate) const MAX_PAGE_TEXT_BYTES: usize = 32 * 1024;
 pub(crate) const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+pub(crate) const MAX_AUDIO_BYTES: u64 = 15 * 1024 * 1024;
 
 const BOOK_SELECT_SQL: &str = "SELECT b.id, b.title, b.author, b.age_band, b.page_count, b.trim,
         b.cover_color, b.cover_image, b.cover_alt,
@@ -96,6 +97,66 @@ pub(crate) fn ext_for_mime(mime: &str) -> Option<&'static str> {
     }
 }
 
+pub(crate) fn audio_mime_for_ext(ext: &str) -> Option<&'static str> {
+    match ext.to_ascii_lowercase().as_str() {
+        "wav" => Some("audio/wav"),
+        "ogg" => Some("audio/ogg"),
+        "webm" => Some("audio/webm"),
+        "mp3" => Some("audio/mpeg"),
+        "m4a" | "mp4" => Some("audio/mp4"),
+        _ => None,
+    }
+}
+
+pub(crate) fn audio_ext_for_mime(mime: &str) -> Option<&'static str> {
+    match mime {
+        "audio/wav" => Some("wav"),
+        "audio/ogg" => Some("ogg"),
+        "audio/webm" => Some("webm"),
+        "audio/mpeg" => Some("mp3"),
+        "audio/mp4" => Some("m4a"),
+        _ => None,
+    }
+}
+
+pub(crate) fn validate_audio_bytes(bytes: &[u8]) -> Result<(&'static str, &'static str), String> {
+    if bytes.is_empty() {
+        return Err("The selected audio file is empty.".into());
+    }
+    if bytes.len() as u64 > MAX_AUDIO_BYTES {
+        return Err("Audio file exceeds the 15 MiB limit.".into());
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WAVE" {
+        return Ok(("wav", "audio/wav"));
+    }
+    if bytes.len() >= 4 && &bytes[0..4] == b"OggS" {
+        return Ok(("ogg", "audio/ogg"));
+    }
+    if bytes.len() >= 4 && bytes[0..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+        return Ok(("webm", "audio/webm"));
+    }
+    if (bytes.len() >= 3 && &bytes[0..3] == b"ID3")
+        || (bytes.len() >= 2 && bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0)
+    {
+        return Ok(("mp3", "audio/mpeg"));
+    }
+    if bytes.len() >= 8 && &bytes[4..8] == b"ftyp" {
+        return Ok(("m4a", "audio/mp4"));
+    }
+    Err("Unsupported audio format. Choose a WAV, MP3, OGG, M4A, or WebM audio file.".into())
+}
+
+fn read_validated_audio_file(source_path: &Path) -> Result<(Vec<u8>, &'static str), String> {
+    let file =
+        File::open(source_path).map_err(|e| format!("Could not open selected audio: {e}"))?;
+    let mut bytes = Vec::new();
+    file.take(MAX_AUDIO_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Could not read selected audio: {e}"))?;
+    let (ext, _mime) = validate_audio_bytes(&bytes)?;
+    Ok((bytes, ext))
+}
+
 pub(crate) fn validate_image_bytes(bytes: &[u8]) -> Result<&'static str, String> {
     if bytes.is_empty() {
         return Err("The selected image file is empty.".into());
@@ -142,6 +203,7 @@ pub(crate) struct ArchivePageImport {
     pub image_alt: String,
     pub image_fit: String,
     pub image: Option<(String, Vec<u8>)>,
+    pub audio: Option<(String, Vec<u8>)>,
 }
 
 pub(crate) struct ArchiveBookImport {
@@ -270,6 +332,32 @@ impl Database {
         Ok(Some((mime.to_string(), bytes)))
     }
 
+    fn read_audio_asset_bytes(
+        &self,
+        book_id: &str,
+        filename: Option<String>,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
+        let Some(filename) = filename else {
+            return Ok(None);
+        };
+        if !is_safe_id(book_id) || !is_safe_asset_filename(&filename) {
+            return Err("Stored audio filename is invalid.".into());
+        }
+        let path = self.assets_dir.join(book_id).join(&filename);
+        if !path.exists() {
+            return Ok(None);
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let mime =
+            audio_mime_for_ext(ext).ok_or_else(|| "Unsupported stored audio type.".to_string())?;
+        let file = File::open(&path).map_err(|e| format!("Could not open stored audio: {e}"))?;
+        let mut bytes = Vec::new();
+        file.take(MAX_AUDIO_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("Could not read stored audio: {e}"))?;
+        Ok(Some((mime.to_string(), bytes)))
+    }
+
     pub fn list_books(&self) -> Result<Vec<Book>, String> {
         let conn = self.lock()?;
         let sql = format!("{BOOK_SELECT_SQL} ORDER BY b.created_at ASC, b.title ASC");
@@ -289,7 +377,7 @@ impl Database {
         let book = Self::fetch_book(&conn, id)?;
         let mut stmt = conn
             .prepare(
-                "SELECT page_uuid, position, text, text_align, font_size, layout, image_file, image_alt, image_fit
+                "SELECT page_uuid, position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file
                  FROM pages WHERE book_id = ?1 ORDER BY position ASC",
             )
             .map_err(|e| format!("Could not open book: {e}"))?;
@@ -335,8 +423,8 @@ impl Database {
         for position in 1..=input.page_count {
             let page_uuid = uuid::Uuid::new_v4().to_string();
             tx.execute(
-                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
-                 VALUES (?1, ?2, ?3, '', 'left', 'md', 'art-top', NULL, '', 'contain')",
+                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file)
+                 VALUES (?1, ?2, ?3, '', 'left', 'md', 'art-top', NULL, '', 'contain', NULL)",
                 params![page_uuid, id, position],
             )
             .map_err(|e| format!("Could not save book pages: {e}"))?;
@@ -350,6 +438,7 @@ impl Database {
                 image_file: None,
                 image_alt: String::new(),
                 image_fit: "contain".to_string(),
+                audio_file: None,
             });
         }
         tx.commit()
@@ -560,17 +649,17 @@ impl Database {
             Some(false) => {}
         }
 
-        let current: Option<(i64, String, Option<String>)> = tx
+        let current: Option<(i64, String, Option<String>, Option<String>)> = tx
             .query_row(
-                "SELECT position, text, image_file FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
+                "SELECT position, text, image_file, audio_file FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
                 params![book_id, page_id],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()
             .map_err(|e| format!("Could not read page: {e}"))?;
-        let (position, existing_text, image_file) = match current {
+        let (position, existing_text, image_file, audio_file) = match current {
             None => return Err("Page not found.".into()),
-            Some(triple) => triple,
+            Some(quad) => quad,
         };
         if existing_text != input.original_text {
             return Err("This page changed since you opened it. Reload before saving.".into());
@@ -609,6 +698,7 @@ impl Database {
             image_file,
             image_alt: image_alt.to_owned(),
             image_fit: input.image_fit.clone(),
+            audio_file,
         })
     }
 
@@ -665,9 +755,9 @@ impl Database {
             Some(true) => return Err("The sample book is read-only.".into()),
             Some(false) => {}
         }
-        let existing: Option<(i64, String, String, String, String, Option<String>, String, String)> = tx
+        let existing: Option<(i64, String, String, String, String, Option<String>, String, String, Option<String>)> = tx
             .query_row(
-                "SELECT position, text, text_align, font_size, layout, image_file, image_alt, image_fit
+                "SELECT position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file
                  FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
                 params![book_id, page_id],
                 |row| {
@@ -680,12 +770,13 @@ impl Database {
                         row.get(5)?,
                         row.get(6)?,
                         row.get(7)?,
+                        row.get(8)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| format!("Could not read page: {e}"))?;
-        let (position, text, text_align, font_size, layout, old_image_file, image_alt, image_fit) =
+        let (position, text, text_align, font_size, layout, old_image_file, image_alt, image_fit, audio_file) =
             existing.ok_or_else(|| "Page not found.".to_string())?;
 
         write_file_atomic(&dest, &bytes)?;
@@ -722,6 +813,7 @@ impl Database {
             image_file: Some(new_filename),
             image_alt,
             image_fit,
+            audio_file,
         })
     }
 
@@ -743,9 +835,9 @@ impl Database {
             Some(true) => return Err("The sample book is read-only.".into()),
             Some(false) => {}
         }
-        let existing: Option<(i64, String, String, String, String, Option<String>, String, String)> = tx
+        let existing: Option<(i64, String, String, String, String, Option<String>, String, String, Option<String>)> = tx
             .query_row(
-                "SELECT position, text, text_align, font_size, layout, image_file, image_alt, image_fit
+                "SELECT position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file
                  FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
                 params![book_id, page_id],
                 |row| {
@@ -758,12 +850,13 @@ impl Database {
                         row.get(5)?,
                         row.get(6)?,
                         row.get(7)?,
+                        row.get(8)?,
                     ))
                 },
             )
             .optional()
             .map_err(|e| format!("Could not read page: {e}"))?;
-        let (position, text, text_align, font_size, layout, old_image_file, image_alt, image_fit) =
+        let (position, text, text_align, font_size, layout, old_image_file, image_alt, image_fit, audio_file) =
             existing.ok_or_else(|| "Page not found.".to_string())?;
 
         tx.execute(
@@ -793,6 +886,7 @@ impl Database {
             image_file: None,
             image_alt,
             image_fit,
+            audio_file,
         })
     }
 
@@ -823,6 +917,228 @@ impl Database {
         page_id: &str,
     ) -> Result<Option<String>, String> {
         let Some((mime, bytes)) = self.read_page_image_bytes(book_id, page_id)? else {
+            return Ok(None);
+        };
+        Ok(Some(format!("data:{mime};base64,{}", BASE64.encode(bytes))))
+    }
+
+    pub fn set_page_audio(
+        &self,
+        book_id: &str,
+        page_id: &str,
+        source_path: &Path,
+    ) -> Result<Page, String> {
+        if !is_safe_id(book_id) || !is_safe_id(page_id) {
+            return Err("Choose an existing book and page.".into());
+        }
+        let (bytes, ext) = read_validated_audio_file(source_path)?;
+        self.store_page_audio(book_id, page_id, &bytes, ext)
+    }
+
+    pub fn set_page_audio_bytes(
+        &self,
+        book_id: &str,
+        page_id: &str,
+        bytes: &[u8],
+    ) -> Result<Page, String> {
+        if !is_safe_id(book_id) || !is_safe_id(page_id) {
+            return Err("Choose an existing book and page.".into());
+        }
+        let (ext, _mime) = validate_audio_bytes(bytes)?;
+        self.store_page_audio(book_id, page_id, bytes, ext)
+    }
+
+    fn store_page_audio(
+        &self,
+        book_id: &str,
+        page_id: &str,
+        bytes: &[u8],
+        ext: &str,
+    ) -> Result<Page, String> {
+        let new_filename = format!("{page_id}-audio-{}.{}", uuid::Uuid::new_v4(), ext);
+        let dir = self.book_assets_dir(book_id)?;
+        let dest = dir.join(&new_filename);
+
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Could not begin audio save: {e}"))?;
+        let is_sample: Option<bool> = tx
+            .query_row(
+                "SELECT is_sample != 0 FROM books WHERE id = ?1",
+                params![book_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Could not read book: {e}"))?;
+        match is_sample {
+            None => return Err("Book not found.".into()),
+            Some(true) => return Err("The sample book is read-only.".into()),
+            Some(false) => {}
+        }
+        let existing: Option<(i64, String, String, String, String, Option<String>, String, String, Option<String>)> = tx
+            .query_row(
+                "SELECT position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file
+                 FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
+                params![book_id, page_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Could not read page: {e}"))?;
+        let (position, text, text_align, font_size, layout, image_file, image_alt, image_fit, old_audio_file) =
+            existing.ok_or_else(|| "Page not found.".to_string())?;
+
+        write_file_atomic(&dest, bytes)?;
+
+        if let Err(e) = tx.execute(
+            "UPDATE pages SET audio_file = ?1 WHERE book_id = ?2 AND page_uuid = ?3",
+            params![new_filename, book_id, page_id],
+        ) {
+            let _ = fs::remove_file(&dest);
+            return Err(format!("Could not link audio to page: {e}"));
+        }
+        if let Err(e) = tx.execute(
+            "UPDATE books SET updated_at = ?1 WHERE id = ?2",
+            params![now_unix_secs(), book_id],
+        ) {
+            let _ = fs::remove_file(&dest);
+            return Err(format!("Could not update book: {e}"));
+        }
+        if let Err(e) = tx.commit() {
+            let _ = fs::remove_file(&dest);
+            return Err(format!("Could not finish saving audio: {e}"));
+        }
+        if let Some(old) = old_audio_file {
+            self.remove_asset_file_best_effort(book_id, &old);
+        }
+
+        Ok(Page {
+            id: page_id.to_owned(),
+            position,
+            text,
+            text_align,
+            font_size,
+            layout,
+            image_file,
+            image_alt,
+            image_fit,
+            audio_file: Some(new_filename),
+        })
+    }
+
+    pub fn remove_page_audio(&self, book_id: &str, page_id: &str) -> Result<Page, String> {
+        if !is_safe_id(book_id) || !is_safe_id(page_id) {
+            return Err("Choose an existing book and page.".into());
+        }
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Could not begin audio removal: {e}"))?;
+        let is_sample: Option<bool> = tx
+            .query_row(
+                "SELECT is_sample != 0 FROM books WHERE id = ?1",
+                params![book_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Could not read book: {e}"))?;
+        match is_sample {
+            None => return Err("Book not found.".into()),
+            Some(true) => return Err("The sample book is read-only.".into()),
+            Some(false) => {}
+        }
+        let existing: Option<(i64, String, String, String, String, Option<String>, String, String, Option<String>)> = tx
+            .query_row(
+                "SELECT position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file
+                 FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
+                params![book_id, page_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| format!("Could not read page: {e}"))?;
+        let (position, text, text_align, font_size, layout, image_file, image_alt, image_fit, old_audio_file) =
+            existing.ok_or_else(|| "Page not found.".to_string())?;
+
+        tx.execute(
+            "UPDATE pages SET audio_file = NULL WHERE book_id = ?1 AND page_uuid = ?2",
+            params![book_id, page_id],
+        )
+        .map_err(|e| format!("Could not remove page audio: {e}"))?;
+        tx.execute(
+            "UPDATE books SET updated_at = ?1 WHERE id = ?2",
+            params![now_unix_secs(), book_id],
+        )
+        .map_err(|e| format!("Could not update book: {e}"))?;
+        tx.commit()
+            .map_err(|e| format!("Could not finish removing audio: {e}"))?;
+
+        if let Some(old) = old_audio_file {
+            self.remove_asset_file_best_effort(book_id, &old);
+        }
+
+        Ok(Page {
+            id: page_id.to_owned(),
+            position,
+            text,
+            text_align,
+            font_size,
+            layout,
+            image_file,
+            image_alt,
+            image_fit,
+            audio_file: None,
+        })
+    }
+
+    pub fn read_page_audio_bytes(
+        &self,
+        book_id: &str,
+        page_id: &str,
+    ) -> Result<Option<(String, Vec<u8>)>, String> {
+        let conn = self.lock()?;
+        let audio_file: Option<String> = conn
+            .query_row(
+                "SELECT audio_file FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
+                params![book_id, page_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| format!("Could not read page audio metadata: {e}"))?
+            .flatten();
+        drop(conn);
+        self.read_audio_asset_bytes(book_id, audio_file)
+    }
+
+    pub fn read_page_audio_data_uri(
+        &self,
+        book_id: &str,
+        page_id: &str,
+    ) -> Result<Option<String>, String> {
+        let Some((mime, bytes)) = self.read_page_audio_bytes(book_id, page_id)? else {
             return Ok(None);
         };
         Ok(Some(format!("data:{mime};base64,{}", BASE64.encode(bytes))))
@@ -871,8 +1187,8 @@ impl Database {
         let new_count = page_count + 1;
         let page_uuid = uuid::Uuid::new_v4().to_string();
         tx.execute(
-            "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
-             VALUES (?1, ?2, ?3, '', 'left', 'md', 'art-top', NULL, '', 'contain')",
+            "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file)
+             VALUES (?1, ?2, ?3, '', 'left', 'md', 'art-top', NULL, '', 'contain', NULL)",
             params![page_uuid, book_id, new_count],
         )
         .map_err(|e| format!("Could not add page: {e}"))?;
@@ -907,15 +1223,15 @@ impl Database {
         if page_count <= PAGE_COUNT_MIN {
             return Err(format!("Books must keep at least {PAGE_COUNT_MIN} pages."));
         }
-        let old_image_file: Option<String> = tx
+        let old_files: Option<(Option<String>, Option<String>)> = tx
             .query_row(
-                "SELECT image_file FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
+                "SELECT image_file, audio_file FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
                 params![book_id, page_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .map_err(|e| format!("Could not read page: {e}"))?
-            .flatten();
+            .map_err(|e| format!("Could not read page: {e}"))?;
+        let (old_image_file, old_audio_file) = old_files.unwrap_or((None, None));
         let removed = tx
             .execute(
                 "DELETE FROM pages WHERE book_id = ?1 AND page_uuid = ?2",
@@ -958,6 +1274,9 @@ impl Database {
             .map_err(|e| format!("Could not finish deleting page: {e}"))?;
         drop(conn);
         if let Some(old) = old_image_file {
+            self.remove_asset_file_best_effort(book_id, &old);
+        }
+        if let Some(old) = old_audio_file {
             self.remove_asset_file_best_effort(book_id, &old);
         }
         self.get_book(book_id)
@@ -1116,8 +1435,8 @@ impl Database {
                 page.id.clone()
             };
             tx.execute(
-                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9)",
+                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, ?8, ?9, NULL)",
                 params![
                     page_uuid,
                     book_id,
@@ -1257,9 +1576,22 @@ impl Database {
                 None
             };
 
+            let audio_filename = if let Some((ext, bytes)) = &page.audio {
+                let fname = format!("{assigned_page_id}-audio-{}.{}", uuid::Uuid::new_v4(), ext);
+                let dest = book_dir.join(&fname);
+                if let Err(e) = write_file_atomic(&dest, bytes) {
+                    cleanup_written(&written_files);
+                    return Err(e);
+                }
+                written_files.push(dest);
+                Some(fname)
+            } else {
+                None
+            };
+
             if let Err(e) = tx.execute(
-                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 params![
                     assigned_page_id,
                     assigned_book_id,
@@ -1271,6 +1603,7 @@ impl Database {
                     page_filename,
                     page.image_alt.trim(),
                     page.image_fit,
+                    audio_filename,
                 ],
             ) {
                 cleanup_written(&written_files);
@@ -1330,6 +1663,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
            image_file TEXT,
            image_alt TEXT NOT NULL DEFAULT '',
            image_fit TEXT NOT NULL DEFAULT 'contain',
+           audio_file TEXT,
            UNIQUE(book_id, position)
          );",
     )
@@ -1378,6 +1712,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
             "image_fit",
             "ALTER TABLE pages ADD COLUMN image_fit TEXT NOT NULL DEFAULT 'contain'",
         ),
+        ("audio_file", "ALTER TABLE pages ADD COLUMN audio_file TEXT"),
     ];
     for (col, ddl) in page_additions {
         if !page_cols.contains(col) {
@@ -1386,7 +1721,7 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         }
     }
 
-    conn.execute_batch("PRAGMA user_version = 2;")
+    conn.execute_batch("PRAGMA user_version = 3;")
         .map_err(|e| format!("Could not record schema version: {e}"))?;
     Ok(())
 }
@@ -1428,8 +1763,8 @@ fn seed_sample_once(conn: &mut Connection) -> Result<(), String> {
     for (i, text) in SAMPLE_PAGES.iter().enumerate() {
         let page_uuid = uuid::Uuid::new_v4().to_string();
         tx.execute(
-            "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit)
-             VALUES (?1, ?2, ?3, ?4, 'left', 'md', 'art-top', NULL, '', 'contain')",
+            "INSERT INTO pages (page_uuid, book_id, position, text, text_align, font_size, layout, image_file, image_alt, image_fit, audio_file)
+             VALUES (?1, ?2, ?3, ?4, 'left', 'md', 'art-top', NULL, '', 'contain', NULL)",
             params![page_uuid, id, (i + 1) as i64, text],
         )
         .map_err(|e| format!("Could not seed sample pages: {e}"))?;
@@ -1473,6 +1808,7 @@ fn row_to_page(row: &rusqlite::Row<'_>) -> rusqlite::Result<Page> {
         image_file: row.get("image_file")?,
         image_alt: row.get("image_alt")?,
         image_fit: row.get("image_fit")?,
+        audio_file: row.get("audio_file")?,
     })
 }
 
@@ -1558,7 +1894,7 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(user_version, 2);
+        assert_eq!(user_version, 3);
         let book = db.get_book("b1").expect("old book preserved");
         assert_eq!(book.book.written_pages, 1);
         assert_eq!(book.book.cover_color, DEFAULT_COVER_COLOR);
@@ -1571,6 +1907,7 @@ mod tests {
         assert_eq!(book.pages[0].image_file, None);
         assert_eq!(book.pages[0].image_alt, "");
         assert_eq!(book.pages[0].image_fit, "contain");
+        assert_eq!(book.pages[0].audio_file, None);
     }
 
     #[test]
@@ -1612,10 +1949,80 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(user_version, 2);
+        assert_eq!(user_version, 3);
         let book = db.get_book("v1b").expect("v1 book preserved");
         assert_eq!(book.pages[0].text, "Hello v1");
         assert_eq!(book.pages[0].image_fit, "contain");
+        assert_eq!(book.pages[0].audio_file, None);
+    }
+
+    #[test]
+    fn migrates_v2_schema_to_v3_and_validates_page_audio() {
+        let (dir, path) = temp_db();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 CREATE TABLE books (
+                   id TEXT PRIMARY KEY, title TEXT NOT NULL, author TEXT NOT NULL,
+                   age_band TEXT NOT NULL, page_count INTEGER NOT NULL, trim TEXT NOT NULL,
+                   cover_color TEXT NOT NULL DEFAULT '#8c3f1d',
+                   cover_image TEXT,
+                   cover_alt TEXT NOT NULL DEFAULT '',
+                   is_sample INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                 );
+                 CREATE TABLE pages (
+                   page_uuid TEXT PRIMARY KEY,
+                   book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+                   position INTEGER NOT NULL, text TEXT NOT NULL,
+                   text_align TEXT NOT NULL DEFAULT 'left',
+                   font_size TEXT NOT NULL DEFAULT 'md',
+                   layout TEXT NOT NULL DEFAULT 'art-top',
+                   image_file TEXT,
+                   image_alt TEXT NOT NULL DEFAULT '',
+                   image_fit TEXT NOT NULL DEFAULT 'contain',
+                   UNIQUE(book_id, position)
+                 );
+                 PRAGMA user_version = 2;
+                 INSERT INTO meta VALUES ('sample_seeded', '1');
+                 INSERT INTO books VALUES ('v2b', 'V2 Book', 'Author', '4-7', 4, 'square-8x8', '#2a5c4f', NULL, '', 0, '1', '1');
+                 INSERT INTO books VALUES ('samp', 'Sample', 'Author', '4-7', 4, 'square-8x8', '#2a5c4f', NULL, '', 1, '1', '1');
+                 INSERT INTO pages VALUES ('v2p', 'v2b', 1, 'Hello v2', 'left', 'md', 'art-top', NULL, '', 'contain');
+                 INSERT INTO pages VALUES ('sp1', 'samp', 1, 'Read only', 'left', 'md', 'art-top', NULL, '', 'contain');",
+            )
+            .unwrap();
+        }
+        let db = Database::open(&path).expect("migrate v2 to v3");
+        let uv: i64 = db
+            .lock()
+            .unwrap()
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(uv, 3);
+        assert_eq!(db.get_book("v2b").unwrap().pages[0].audio_file, None);
+
+        // Reject fake HTML/SVG and sample book writes.
+        assert!(db.set_page_audio_bytes("v2b", "v2p", b"<svg></svg>").is_err());
+        let wav = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00".to_vec();
+        assert!(db.set_page_audio_bytes("samp", "sp1", &wav).unwrap_err().contains("read-only"));
+
+        // Save via file path (WAV), read data URI, replace via bytes (WebM), then remove.
+        let wav_path = dir.path().join("narration.wav");
+        fs::write(&wav_path, &wav).unwrap();
+        let saved = db.set_page_audio("v2b", "v2p", &wav_path).unwrap();
+        assert!(saved.audio_file.as_deref().unwrap().ends_with(".wav"));
+        let uri = db.read_page_audio_data_uri("v2b", "v2p").unwrap().unwrap();
+        assert!(uri.starts_with("data:audio/wav;base64,"));
+
+        let webm = vec![0x1A, 0x45, 0xDF, 0xA3, 0x01, 0x02, 0x03, 0x04];
+        let replaced = db.set_page_audio_bytes("v2b", "v2p", &webm).unwrap();
+        assert!(replaced.audio_file.as_deref().unwrap().ends_with(".webm"));
+        let uri2 = db.read_page_audio_data_uri("v2b", "v2p").unwrap().unwrap();
+        assert!(uri2.starts_with("data:audio/webm;base64,"));
+
+        let removed = db.remove_page_audio("v2b", "v2p").unwrap();
+        assert!(removed.audio_file.is_none());
+        assert!(db.read_page_audio_data_uri("v2b", "v2p").unwrap().is_none());
     }
 
     #[test]

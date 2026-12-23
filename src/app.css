@@ -470,6 +470,15 @@ body {
   flex: 1 1 18rem;
 }
 
+.spine-info {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+
+.spine-info .book-progress-row {
+  flex-wrap: wrap;
+}
+
 .spine-cover-thumb {
   width: 4.6rem;
   height: 5.5rem;
@@ -1704,6 +1713,51 @@ body {
 .book-form .form-actions,
 .book-form .status {
   grid-column: 1 / -1;
+}
+
+/* v2.0-A Offline Read-Aloud Narration */
+.narration-bar,
+.reader-audio-bar {
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.55rem 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  flex-shrink: 0;
+}
+
+.reader-audio-bar {
+  margin-top: 1rem;
+}
+
+.narration-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.narration-bar audio,
+.reader-audio-bar audio {
+  min-height: 48px;
+  max-width: 100%;
+  flex: 1 1 14rem;
+}
+
+.narration-hint {
+  font-size: 0.8rem;
+  color: var(--ink-soft);
+}
+
+.reader-audio-bar .is-pressed {
+  background: var(--ink);
+  color: var(--cream);
+  border-color: var(--ink);
 }
 
 /* Reflow at 200% zoom / narrow viewports */

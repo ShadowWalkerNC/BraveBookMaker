@@ -24,6 +24,10 @@ vi.mock("../api", () => ({
   pickPageImage: vi.fn(),
   removePageImage: vi.fn(),
   readPageImage: vi.fn(),
+  pickPageAudio: vi.fn(),
+  savePageAudioBytes: vi.fn(),
+  removePageAudio: vi.fn(),
+  readPageAudio: vi.fn(),
   addPage: vi.fn(),
   deletePage: vi.fn(),
   reorderPage: vi.fn(),
@@ -71,6 +75,7 @@ function makePages(count = 4, overrides: Partial<Page> = {}): Page[] {
     image_file: null,
     image_alt: "",
     image_fit: "contain" as const,
+    audio_file: null,
     ...overrides,
   }));
 }
@@ -102,6 +107,7 @@ beforeEach(() => {
   mockedApi.setDirtyState.mockResolvedValue(undefined);
   mockedApi.readCoverImage.mockResolvedValue(null);
   mockedApi.readPageImage.mockResolvedValue(null);
+  mockedApi.readPageAudio.mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -321,6 +327,39 @@ describe("Storyboard", () => {
     redoBtn.click();
     flushSync();
     expect(editor.textContent).toBe("Updated first line.");
+  });
+
+  it("imports and removes page narration audio via the Read-Aloud Narration bar", async () => {
+    const pages = makePages(4);
+    mockedApi.pickPageAudio.mockResolvedValue({ ...pages[0], audio_file: "p1-audio.wav" });
+    mockedApi.readPageAudio.mockResolvedValue("data:audio/wav;base64,UklGRg==");
+    mockedApi.removePageAudio.mockResolvedValue({ ...pages[0], audio_file: null });
+
+    const { host } = await mountStoryboard({ book: makeBook(), pages });
+    const importBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Import Audio",
+    )!;
+    expect(importBtn).toBeDefined();
+    importBtn.click();
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(mockedApi.pickPageAudio).toHaveBeenCalledWith("book-1", "page-1");
+      expect(host.querySelector(".narration-bar audio")?.getAttribute("src")).toBe(
+        "data:audio/wav;base64,UklGRg==",
+      );
+    });
+
+    const removeBtn = Array.from(host.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Remove Audio",
+    )!;
+    removeBtn.click();
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(mockedApi.removePageAudio).toHaveBeenCalledWith("book-1", "page-1");
+      expect(host.querySelector(".narration-bar audio")).toBeNull();
+    });
   });
 
   it("calls exportBackup when the Backup button is clicked", async () => {

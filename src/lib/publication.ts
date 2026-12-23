@@ -25,6 +25,7 @@ export function toPublication(source: BookWithPages): Publication {
       image_file: p.image_file,
       image_alt: p.image_alt,
       image_fit: p.image_fit ?? "contain",
+      audio_file: p.audio_file ?? null,
     })),
     assets: [],
   };

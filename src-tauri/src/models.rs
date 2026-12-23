@@ -51,6 +51,7 @@ pub struct Page {
     pub image_file: Option<String>,
     pub image_alt: String,
     pub image_fit: String,
+    pub audio_file: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

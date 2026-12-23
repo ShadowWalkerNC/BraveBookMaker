@@ -9,8 +9,9 @@
 //! enforces strict security limits before touching disk or SQLite.
 
 use crate::db::{
-    ArchiveBookImport, ArchivePageImport, Database, MAX_IMAGE_BYTES, MAX_PAGE_TEXT_BYTES,
-    ext_for_mime, is_safe_asset_filename, validate_image_bytes, write_file_atomic,
+    ArchiveBookImport, ArchivePageImport, Database, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES,
+    MAX_PAGE_TEXT_BYTES, audio_ext_for_mime, ext_for_mime, is_safe_asset_filename,
+    validate_audio_bytes, validate_image_bytes, write_file_atomic,
 };
 use crate::models::{
     AGE_BANDS, AUTHOR_MAX_CHARS, BookWithPages, PAGE_COUNT_MAX, PAGE_COUNT_MIN, TITLE_MAX_CHARS,
@@ -30,8 +31,8 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 pub(crate) const ARCHIVE_FORMAT_ID: &str = "pagemaster-archive";
 pub(crate) const ARCHIVE_FORMAT_VERSION: u8 = 2;
-pub(crate) const MAX_ARCHIVE_BYTES: usize = 100 * 1024 * 1024;
-pub(crate) const MAX_ZIP_ENTRIES: usize = 128;
+pub(crate) const MAX_ARCHIVE_BYTES: usize = 150 * 1024 * 1024;
+pub(crate) const MAX_ZIP_ENTRIES: usize = 196;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ArchiveManifest {
@@ -70,6 +71,8 @@ struct ArchivePageMeta {
     image_alt: String,
     #[serde(default = "default_image_fit")]
     image_fit: String,
+    #[serde(default)]
+    audio: Option<String>,
 }
 
 fn is_safe_archive_asset_path(path: &str) -> bool {
@@ -128,6 +131,23 @@ pub(crate) fn encode_backup(db: &Database, source: &BookWithPages) -> Result<Vec
                 None
             };
 
+        let page_audio_rel =
+            if let Some((mime, bytes)) = db.read_page_audio_bytes(&book.id, &page.id)? {
+                if bytes.len() as u64 > MAX_AUDIO_BYTES {
+                    return Err(format!(
+                        "Page {} audio exceeds the 15 MiB limit.",
+                        page.position
+                    ));
+                }
+                let ext = audio_ext_for_mime(&mime)
+                    .ok_or_else(|| "Unsupported page audio format for backup.".to_string())?;
+                let rel = format!("assets/{}-audio.{ext}", page.id);
+                asset_entries.push((rel.clone(), bytes));
+                Some(rel)
+            } else {
+                None
+            };
+
         page_metas.push(ArchivePageMeta {
             id: page.id.clone(),
             text: page.text.clone(),
@@ -137,6 +157,7 @@ pub(crate) fn encode_backup(db: &Database, source: &BookWithPages) -> Result<Vec
             image: page_image_rel,
             image_alt: page.image_alt.clone(),
             image_fit: page.image_fit.clone(),
+            audio: page_audio_rel,
         });
     }
 
@@ -189,7 +210,7 @@ pub(crate) fn encode_backup(db: &Database, source: &BookWithPages) -> Result<Vec
 
     let out = cursor.into_inner();
     if out.len() > MAX_ARCHIVE_BYTES {
-        return Err("Backup archive exceeds the 100 MiB limit.".into());
+        return Err("Backup archive exceeds the 150 MiB limit.".into());
     }
     Ok(out)
 }
@@ -208,7 +229,7 @@ pub(crate) fn import_backup_from_bytes(
     bytes: &[u8],
 ) -> Result<BookWithPages, String> {
     if bytes.len() > MAX_ARCHIVE_BYTES {
-        return Err("Backup file exceeds the 100 MiB limit.".into());
+        return Err("Backup file exceeds the 150 MiB limit.".into());
     }
     // Auto-detect ZIP archive (.pagemaster) vs legacy v1 JSON.
     if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
@@ -229,7 +250,7 @@ pub(crate) fn import_backup_from_path(
         .read_to_end(&mut bytes)
         .map_err(|e| format!("Could not read backup file: {e}"))?;
     if bytes.len() > MAX_ARCHIVE_BYTES {
-        return Err("Backup file exceeds the 100 MiB limit.".into());
+        return Err("Backup file exceeds the 150 MiB limit.".into());
     }
     import_backup_from_bytes(db, &bytes)
 }
@@ -424,7 +445,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
             }
             cumulative_decompressed += buf.len() as u64;
             if cumulative_decompressed > MAX_ARCHIVE_BYTES as u64 {
-                return Err("Backup archive exceeds the 100 MiB decompressed size limit.".into());
+                return Err("Backup archive exceeds the 150 MiB decompressed size limit.".into());
             }
             manifest_bytes = Some(buf);
         } else if is_safe_archive_asset_path(&name) {
@@ -438,7 +459,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
             }
             cumulative_decompressed += buf.len() as u64;
             if cumulative_decompressed > MAX_ARCHIVE_BYTES as u64 {
-                return Err("Backup archive exceeds the 100 MiB decompressed size limit.".into());
+                return Err("Backup archive exceeds the 150 MiB decompressed size limit.".into());
             }
             assets.insert(name, buf);
         } else {
@@ -554,6 +575,24 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
             None
         };
 
+        let page_audio_data = if let Some(ref audio_path) = page.audio {
+            if !is_safe_archive_asset_path(audio_path) {
+                return Err(format!("Page {number} has invalid audio path: {audio_path}"));
+            }
+            if !referenced_assets.insert(audio_path.clone()) {
+                return Err(format!(
+                    "Page {number} references duplicate audio path: {audio_path}"
+                ));
+            }
+            let raw = assets
+                .get(audio_path)
+                .ok_or_else(|| format!("Backup archive is missing audio asset: {audio_path}"))?;
+            let (ext, _mime) = validate_audio_bytes(raw)?;
+            Some((ext.to_string(), raw.clone()))
+        } else {
+            None
+        };
+
         imported_pages.push(ArchivePageImport {
             id: page.id.clone(),
             text: page.text.clone(),
@@ -563,6 +602,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
             image_alt: page.image_alt.clone(),
             image_fit: page.image_fit.clone(),
             image: page_image_data,
+            audio: page_audio_data,
         });
     }
 
@@ -660,6 +700,7 @@ mod tests {
                     image: p1_image.map(str::to_string),
                     image_alt: "Art 1".into(),
                     image_fit: "contain".into(),
+                    audio: None,
                 },
                 ArchivePageMeta {
                     id: "p2".into(),
@@ -670,6 +711,7 @@ mod tests {
                     image: None,
                     image_alt: "".into(),
                     image_fit: "contain".into(),
+                    audio: None,
                 },
                 ArchivePageMeta {
                     id: "p3".into(),
@@ -680,6 +722,7 @@ mod tests {
                     image: None,
                     image_alt: "".into(),
                     image_fit: "contain".into(),
+                    audio: None,
                 },
                 ArchivePageMeta {
                     id: "p4".into(),
@@ -690,6 +733,7 @@ mod tests {
                     image: None,
                     image_alt: "".into(),
                     image_fit: "contain".into(),
+                    audio: None,
                 },
             ],
         };
@@ -737,6 +781,10 @@ mod tests {
         let page2_src = dir.path().join("p2.jpg");
         fs::write(&page2_src, &page2_bytes).unwrap();
         db.set_page_image(&book_id, &created.pages[1].id, &page2_src)
+            .unwrap();
+
+        let audio_bytes = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00data\x00\x00\x00\x00".to_vec();
+        db.set_page_audio_bytes(&book_id, &created.pages[0].id, &audio_bytes)
             .unwrap();
 
         for (i, p) in created.pages.iter().enumerate() {
@@ -787,6 +835,12 @@ mod tests {
             .unwrap();
         assert_eq!(p2_mime, "image/jpeg");
         assert_eq!(restored_p2, page2_bytes);
+        let (aud_mime, restored_aud) = db
+            .read_page_audio_bytes(&restored.book.id, &restored.pages[0].id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(aud_mime, "audio/wav");
+        assert_eq!(restored_aud, audio_bytes);
 
         // Second import while original exists must mint fresh IDs without touching the first book.
         let copy = import_backup_from_path(&db, &archive_path).unwrap();
@@ -794,6 +848,11 @@ mod tests {
         assert_ne!(copy.pages[0].id, restored.pages[0].id);
         let (_, copy_cover) = db.read_cover_image_bytes(&copy.book.id).unwrap().unwrap();
         assert_eq!(copy_cover, cover_bytes);
+        let (_, copy_aud) = db
+            .read_page_audio_bytes(&copy.book.id, &copy.pages[0].id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(copy_aud, audio_bytes);
         // First book assets are intact even if copy is deleted.
         db.delete_book(&copy.book.id).unwrap();
         assert!(db.read_cover_image_bytes(&restored.book.id).unwrap().is_some());
@@ -879,9 +938,9 @@ mod tests {
         ]);
         assert!(import_backup_from_bytes(&db, &fake_img).is_err());
 
-        // 5. Too many ZIP entries (> 128)
+        // 5. Too many ZIP entries (> 196)
         let mut many: Vec<(&str, Vec<u8>)> = vec![("manifest.json", valid_manifest_json("b1", None, None))];
-        let names: Vec<String> = (0..130).map(|i| format!("assets/f{i}.png")).collect();
+        let names: Vec<String> = (0..198).map(|i| format!("assets/f{i}.png")).collect();
         for n in &names {
             many.push((n.as_str(), png.clone()));
         }
@@ -934,7 +993,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&db::db_path(dir.path())).unwrap();
 
-        // 12 entries of 9.5 MB each = 114 MB decompressed (> 100 MiB = 104,857,600 bytes),
+        // 17 entries of 9.5 MB each = 161.5 MB decompressed (> 150 MiB = 157,286,400 bytes),
         // even though each individual entry is under 10 MiB and compresses tiny in the ZIP!
         let chunk = vec![0u8; 9_500_000];
         let mut cursor = Cursor::new(Vec::new());
@@ -945,7 +1004,7 @@ mod tests {
             zip.start_file("manifest.json", deflated).unwrap();
             zip.write_all(&valid_manifest_json("bomb1", Some("assets/cover.png"), None))
                 .unwrap();
-            for i in 0..12 {
+            for i in 0..17 {
                 zip.start_file(format!("assets/bomb_{i}.png"), deflated)
                     .unwrap();
                 zip.write_all(&chunk).unwrap();
@@ -955,7 +1014,7 @@ mod tests {
         let bomb_bytes = cursor.into_inner();
         assert!(bomb_bytes.len() < 1024 * 1024); // Very small compressed file!
         let err = import_backup_from_bytes(&db, &bomb_bytes).unwrap_err();
-        assert!(err.contains("100 MiB"));
+        assert!(err.contains("150 MiB"));
     }
 
     #[test]

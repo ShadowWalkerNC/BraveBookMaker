@@ -85,6 +85,8 @@ pub(crate) struct PublicationPage {
     pub image_alt: String,
     #[serde(default = "default_image_fit")]
     pub image_fit: String,
+    #[serde(default)]
+    pub audio_file: Option<String>,
 }
 
 pub(crate) fn blank(text: &str) -> bool {
@@ -209,6 +211,7 @@ pub(crate) fn from_book(source: &BookWithPages) -> Result<Publication, String> {
             layout: page.layout.clone(),
             image_alt: page.image_alt.clone(),
             image_fit: page.image_fit.clone(),
+            audio_file: page.audio_file.clone(),
         });
     }
     let pub_data = Publication {

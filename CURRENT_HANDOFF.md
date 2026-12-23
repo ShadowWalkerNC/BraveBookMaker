@@ -1,10 +1,41 @@
-# CURRENT_HANDOFF.md — Pagemaster Version 1.6 (Layout & Ergonomics Polish)
+# CURRENT_HANDOFF.md — Pagemaster Version 2.0-A (Offline Read-Aloud Audiobook Studio)
 
-Branch: `pagemaster/release1` (stacked on v1.5 commit `bf37868`, v1.0 commit `42edde8`, PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, and PR #1 `6ab1c29`; `main` untouched).
+Branch: `pagemaster/release1` (stacked on v1.6 commit `3f449e7`, v1.5 commit `bf37868`, v1.0 commit `42edde8`, PR #3 head `8b4bec3a44f867722c8158643d919a05414b3aa2`, and PR #1 `6ab1c29`; `main` untouched).
 Gate: one reviewed PR per slice; never merge without Nate. Nothing pushed or merged.
 License: Dual-licensed **`MIT OR Apache-2.0`** (`LICENSE-MIT`, `LICENSE-APACHE`; notices in `THIRD_PARTY_NOTICES.md`).
 
-## Verification — Version 1.6 Layout & Ergonomics Polish (Windows x64, 2026-12-22)
+## Verification — Version 2.0-A (Windows x64, 2026-12-22)
+
+- **Offline boundary:**
+  - `src-tauri/capabilities/default.json`: `permissions` is `[]`.
+  - `src-tauri/tauri.conf.json`: strict CSP adds `media-src 'self' data:;` (zero remote hosts).
+  - `cargo tree --manifest-path src-tauri/Cargo.toml --target x86_64-pc-windows-msvc -e normal --offline`: **0** forbidden network crates.
+  - `src/` grep for `{@html`: **0** matches.
+  - **0** new Cargo or npm dependencies added.
+- **Rust (`src-tauri`):**
+  - `cargo test --offline`: **26/26 pass**, 0 warnings (adds `migrates_v2_schema_to_v3_and_validates_page_audio` covering `PRAGMA user_version = 3`, WAV/WebM magic-byte validation, fake HTML/SVG rejection, sample read-only rejection, and extends `.pagemaster` v2 backup round-trip + collision-safe copy with WAV narration bytes).
+  - `cargo build --release --offline` (`custom-protocol` enabled): exit 0 (`1m 25s`), `src-tauri\target\release\pagemaster.exe` (`13,983,232` B, SHA-256 `FD7F2D52FCB0CD6E375535A507E495CB90BFDCD27C84313492851FAFB9981BC6`).
+- **Frontend:**
+  - `npm test` (`vitest run`): **10/10 files, 53/53 tests pass** (adds audio API command tests, Storyboard Import/Remove narration tests, and FlatReader audio + Auto-turn pages tests).
+  - `npm run check` (`svelte-check`): **0 errors, 0 warnings**.
+  - `npm run build` (`vite build`): exit 0 (`1.75s`, `131` modules).
+- **Live Windows screenshot verification** (no new books added; app exited cleanly):
+  - `.qa/v20_library_low.png`: `12 / 12 written (100%)` wraps cleanly below the progress bar with zero clipping next to `Open Builder`, and `"Square 8×8 in"` stays on one line. Existing books intact across `user_version = 2 → 3` migration.
+  - `.qa/v20_builder_scrolled.png`: New **Read-Aloud Narration (Page 1)** bar (`● Record`, `Import Audio`, `WAV, MP3, OGG, M4A, or WebM · stays local`) renders cleanly between `.text-pane` and `.builder-dock` with zero overlap.
+- **Muse CLI note:** Delegated Slice 1 to `muse exec --trust-workspace --effort medium`; it drifted to a different feature (`narration_text` text script instead of `audio_file` real audio) and was cancelled and reverted cleanly via `git checkout -- .` before implementing v2.0-A directly.
+
+## What Was Added in Version 2.0-A
+
+- **Schema v3 & magic-byte audio storage (`models.rs`, `db.rs`):** Added `Page.audio_file: Option<String>` and in-place `PRAGMA user_version = 3` migration; `MAX_AUDIO_BYTES = 15 MiB`; `validate_audio_bytes()` sniffing WAV, OGG, WebM, MP3, and M4A/MP4 headers (rejects empty/oversized/HTML/SVG files); `set_page_audio`, `set_page_audio_bytes`, `remove_page_audio`, `read_page_audio_bytes`, `read_page_audio_data_uri`; best-effort audio cleanup on page delete.
+- **`.pagemaster` backup & IPC (`backup.rs`, `publication.rs`, `lib.rs`):** Raised backup limits (`150 MiB`, `196` entries) for 64-page illustrated+narrated books; bundles `assets/<page_id>-audio.<ext>` losslessly with magic-byte re-validation on import; added 4 `async` + `spawn_blocking` commands (`pick_page_audio`, `save_page_audio_bytes`, `remove_page_audio`, `read_page_audio`).
+- **Storyboard & Reader audio UI (`Storyboard.svelte`, `FlatReader.svelte`, `app.css`):** Added native `MediaRecorder` Record/Stop with live timer and graceful mic-unavailable fallback, Import/Remove Audio, `<audio controls>` preview, Reader Play/Pause + **Auto-turn pages** toggle (advances on `ended` and auto-plays next narrated page), and fixed `SpineShelf` progress-row clipping.
+
+## Deferred for Future v2.0 Slices / Milestones
+
+- Live microphone capture & real audio file playback end-to-end inside an interactive Windows session (automated QA verified UI rendering, DB/backup unit tests, and frontend mocks).
+- Optional offline local TTS (Piper/Kokoro ONNX), optional BYO-key art/narration via Windows Credential Manager with explicit per-call consent, Three.js 3D shelf, Windows code-signing certificate, PDF TTF font subsetting, and replacing legacy `"BB"` icon in `src-tauri/icons/`.
+
+## Verification — Version 1.6 Layout & Ergonomics Polish (Historical, commit `3f449e7`, 2026-12-22)
 
 - Fixes applied (`src-tauri/tauri.conf.json`, `src/app.css`, `src/lib/components/Storyboard.svelte`, `src/lib/components/SpineShelf.svelte`):
   - **Window height & centering:** Default window set to `1100×620` with `"center": true` so at 150% DPI on 1920×1080 the full window (`1672×986` physical) clears the Windows taskbar.

@@ -57,6 +57,26 @@ export async function readPageImage(id: string, pageId: string): Promise<string 
   return invoke<string | null>("read_page_image", { id, pageId });
 }
 
+export async function pickPageAudio(id: string, pageId: string): Promise<Page | null> {
+  return invoke<Page | null>("pick_page_audio", { id, pageId });
+}
+
+export async function savePageAudioBytes(
+  id: string,
+  pageId: string,
+  audioBase64: string,
+): Promise<Page> {
+  return invoke<Page>("save_page_audio_bytes", { id, pageId, audioBase64 });
+}
+
+export async function removePageAudio(id: string, pageId: string): Promise<Page> {
+  return invoke<Page>("remove_page_audio", { id, pageId });
+}
+
+export async function readPageAudio(id: string, pageId: string): Promise<string | null> {
+  return invoke<string | null>("read_page_audio", { id, pageId });
+}
+
 export async function addPage(id: string): Promise<BookWithPages> {
   return invoke<BookWithPages>("add_page", { id });
 }

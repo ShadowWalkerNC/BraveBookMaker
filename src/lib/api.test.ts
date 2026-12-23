@@ -15,13 +15,17 @@ import {
   importPublication,
   listBooks,
   pickCoverImage,
+  pickPageAudio,
   pickPageImage,
   readCoverImage,
+  readPageAudio,
   readPageImage,
   removeCoverImage,
+  removePageAudio,
   removePageImage,
   reorderPage,
   savePage,
+  savePageAudioBytes,
   setDirtyState,
   updateBook,
 } from "./api";
@@ -76,6 +80,7 @@ describe("api commands", () => {
       image_file: null,
       image_alt: "A sunny hill",
       image_fit: "cover",
+      audio_file: null,
     };
     mockedInvoke.mockResolvedValue(result);
     await expect(savePage(input)).resolves.toEqual(result);
@@ -117,6 +122,25 @@ describe("api commands", () => {
 
     await readPageImage("b1", "p1");
     expect(mockedInvoke).toHaveBeenLastCalledWith("read_page_image", { id: "b1", pageId: "p1" });
+  });
+
+  it("audio commands pass expected args", async () => {
+    mockedInvoke.mockResolvedValue(null);
+    await pickPageAudio("b1", "p1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("pick_page_audio", { id: "b1", pageId: "p1" });
+
+    await savePageAudioBytes("b1", "p1", "UklGRg==");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("save_page_audio_bytes", {
+      id: "b1",
+      pageId: "p1",
+      audioBase64: "UklGRg==",
+    });
+
+    await removePageAudio("b1", "p1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("remove_page_audio", { id: "b1", pageId: "p1" });
+
+    await readPageAudio("b1", "p1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("read_page_audio", { id: "b1", pageId: "p1" });
   });
 
   it("storyboard page commands pass expected args", async () => {
