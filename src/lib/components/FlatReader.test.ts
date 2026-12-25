@@ -348,3 +348,29 @@ describe("FlatReader", () => {
     expect(onIndexChange).toHaveBeenCalledWith(3);
   });
 });
+
+it("keeps all source word anchors while paging the bounded reading screens",async()=>{
+  const pub=makePublication();
+  const prose=Array.from({length:600},(_,i)=>"word"+i).join(" ");
+  pub.pages[0].text=prose;
+  const {host}=mountReader(pub);
+  (host.querySelectorAll(".reader-nav button")[1] as HTMLButtonElement).click();flushSync();
+  await vi.waitFor(()=>expect(host.querySelectorAll(".quiet-word").length).toBe(600));
+  const flow=host.querySelector(".screen-flow") as HTMLDivElement;
+  Object.defineProperties(flow,{clientWidth:{configurable:true,value:400},scrollWidth:{configurable:true,value:1672}});
+  flow.dispatchEvent(new Event("scroll"));flushSync();
+  const next=Array.from(host.querySelectorAll("button")).find(b=>b.textContent?.trim()==="Next text")!;
+  expect(next.disabled).toBe(false);next.click();flushSync();
+  expect(flow.scrollLeft).toBe(424);
+  expect(host.querySelector(".text-spread-nav")?.textContent).toContain("Screen 2 / 4");
+  expect(host.querySelectorAll(".quiet-word").length).toBe(600);
+  expect(host.querySelector(".quiet-word[data-word-index='599']")?.textContent).toBe("word599");
+  expect(host.querySelector(".reader-count")?.textContent).toContain("Page 1 of 4");
+  window.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",cancelable:true}));flushSync();
+  expect(flow.scrollLeft).toBe(848);
+  expect(host.querySelector(".reader-count")?.textContent).toContain("Page 1 of 4");
+  const annotate=Array.from(host.querySelectorAll("button")).find(b=>b.textContent?.trim()==="Annotate")!;
+  annotate.click();flushSync();
+  expect(host.querySelector(".screen-page")).toBeNull();
+  expect(host.querySelector(".quiet-ink.is-live")).not.toBeNull();
+});

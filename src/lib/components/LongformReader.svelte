@@ -34,6 +34,14 @@
   let shelfBusy = $state(false);
   let shelfError = $state("");
   let shelfNotice = $state("");
+  let savedPage = $state(0);
+  let viewportWidth = $state(1024);
+  let viewportHeight = $state(700);
+  let savedSize = $derived(viewportWidth < 540 || viewportHeight < 580 ? 2 : viewportWidth < 760 ? 3 : 4);
+  let savedPages = $derived(Math.max(1,Math.ceil((shelf?.books.length??0)/savedSize)));
+  let currentSavedPage = $derived(Math.min(savedPage,savedPages-1));
+  let shownSaved = $derived((shelf?.books??[]).slice(currentSavedPage*savedSize,(currentSavedPage+1)*savedSize));
+  function moveSavedPage(delta:number){savedPage=Math.max(0,Math.min(savedPages-1,currentSavedPage+delta));}
   let saving = $state(false);
   async function refreshShelf(){
     if(shelfBusy)return;
@@ -67,6 +75,11 @@
   let activeIndex = $state(0);
   let priorStarts = $state<number[]>([]);
   let article = $state<HTMLElement | undefined>(undefined);
+  let flow = $state<HTMLDivElement|null>(null);
+  let viewWidth=$state(0);let spread=$state(0);let spreads=$state(1);
+  function measureFlow(){if(!flow||flow.clientWidth<=0)return;viewWidth=flow.clientWidth;spreads=Math.max(1,Math.ceil((flow.scrollWidth+24)/(viewWidth+24)-0.01));spread=Math.min(spreads-1,Math.round(flow.scrollLeft/(viewWidth+24)));}
+  function moveSpread(delta:number){if(flow){flow.scrollLeft=Math.max(0,Math.min(spreads-1,spread+delta))*(viewWidth+24);measureFlow();}}
+  $effect(()=>{const el=flow;void chunk;void font;void selectedArt;if(!el)return;const obs=typeof ResizeObserver==="undefined"?null:new ResizeObserver(measureFlow);obs?.observe(el);if(el.firstElementChild)obs?.observe(el.firstElementChild);const mutation=typeof MutationObserver==="undefined"?null:new MutationObserver(measureFlow);mutation?.observe(el,{childList:true,subtree:true});el.addEventListener("load",measureFlow,true);void tick().then(measureFlow);return()=>{obs?.disconnect();mutation?.disconnect();el.removeEventListener("load",measureFlow,true);};});
   const owner = crypto.randomUUID();
   let selectedArt = $state<number | null>(null);
   let alive = true;
@@ -100,7 +113,7 @@
       if (result.index !== index || result.start !== start) throw new Error("Chapter response did not match the request.");
       chunk = result; activeIndex = index;
       await tick();
-      article?.scrollIntoView({ block: "start" });
+      if(flow){flow.scrollLeft=0;flow.scrollTop=0;} spread=0;measureFlow();
     } catch (e) {
       if (alive && seq === request) error = String(e);
     } finally {
@@ -135,7 +148,8 @@
   });
 </script>
 
-<section class="longform" aria-label="Local EPUB reader">
+<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
+<section class="longform" class:is-landing={!preview} aria-label="Local EPUB reader">
   <header class="lf-toolbar">
     <button type="button" class="btn" onclick={onBack}>Back to library</button>
     <button type="button" class="btn" disabled={busy || saving} onclick={()=>choose()}>{preview ? "Open another EPUB" : "Choose local EPUB"}</button>
@@ -144,7 +158,7 @@
       <span>{font}</span>
     </label>
   </header>
-  <p class="privacy">Read-only preview. Original file stays unchanged. Open one original illustration at a time as a safe local raster preview. No upload, automatic import, saved reading progress, or active web links. Save an exact local copy only with Add to local library.</p>
+  <details class="privacy"><summary>Private local reading</summary><p>Original file stays unchanged. View original illustrations as safe local rasters. No upload, automatic import, saved reading progress, or active web links. Save an exact local copy only with Add to local library.</p></details>
   {#if busy}<p role="status" aria-live="polite">Opening or loading local chapter…</p>{/if}
   {#if error}<p class="lf-error" role="alert">{error}</p>{/if}
   {#if shelfError}<p class="lf-error" role="alert">{shelfError}</p>{/if}
@@ -183,6 +197,7 @@
       </aside>
 
       <article class="chapter-paper" bind:this={article} tabindex="-1" style:--lf-font={font + "px"}>
+        <div class="lf-screen-flow" bind:this={flow} onscroll={measureFlow} style:--screen-width={viewWidth+"px"}><div class="lf-flow-content">
         <p class="chapter-kicker">Chapter entry {activeIndex + 1} of {preview.chapters.length}</p>
         {#if chunk}
           <h1>{chunk.heading ?? "Spine entry " + (activeIndex + 1)}</h1>
@@ -205,6 +220,10 @@
             {/each}
           {/each}
           {#if chunk.total_blocks === 0 && chunk.art.length === 0}<p>No plain text in this entry.</p>{/if}
+        {/if}
+        </div></div>
+        {#if chunk}
+          <nav class="lf-nav screen-nav" aria-label="Reading screen pages"><button type="button" class="btn" onclick={()=>moveSpread(-1)} disabled={spread===0}>Previous screen</button><span role="status">Screen {spread+1} / {spreads}</span><button type="button" class="btn" onclick={()=>moveSpread(1)} disabled={spread>=spreads-1}>Next screen</button></nav>
           <footer class="lf-nav">
             <button type="button" class="btn" disabled={busy || priorStarts.length === 0} onclick={previousSection}>Earlier text</button>
             <span>{chunk.total_blocks === 0 ? "Artwork entry" : "Text blocks " + (chunk.start + 1) + "–" + (chunk.start + chunk.text_blocks.length) + " of " + chunk.total_blocks}</span>
@@ -217,15 +236,18 @@
       </article>
     </div>
   {:else if !busy}
-    <div class="empty-reader"><h1>Read an EPUB</h1><p>Choose a local edition to inspect its exact source and follow its original chapter order. This reader is separate from the storybook builder.</p></div>
     <section class="local-shelf" aria-label="Saved long-form editions">
-      <h2>My local library</h2>
-      <p>Beta: 32 books or 512 MiB, separate from storybook projects. Listed details are stored source metadata, not a fresh verification of the original. Opening a saved edition verifies its exact original bytes again.</p>
+      <h2>Read an EPUB / My local library</h2>
+      <p class="shelf-intro">Saved books are stored source metadata, not a fresh verification. Open an edition to verify its original bytes, or choose a local EPUB.</p>
       {#if shelfBusy}<p role="status">Loading saved edition metadata.</p>
       {:else if shelf}
-        <p>{shelf.books.length} / {shelf.max_books} saved books / {(shelf.used_bytes/1048576).toFixed(1)} / {(shelf.max_bytes/1048576).toFixed(0)} MiB</p>
+        <nav class="lf-nav saved-pagination" aria-label="Saved editions pages">
+          <button type="button" class="btn btn-secondary" aria-label="Previous saved editions page" onclick={()=>moveSavedPage(-1)} disabled={currentSavedPage===0}>Previous</button>
+          <span role="status" aria-live="polite">{currentSavedPage+1} / {savedPages} / {shelf.books.length} saved / {shelf.max_books} max / {(shelf.used_bytes/1048576).toFixed(1)} of {(shelf.max_bytes/1048576).toFixed(0)} MiB</span>
+          <button type="button" class="btn btn-secondary" aria-label="Next saved editions page" onclick={()=>moveSavedPage(1)} disabled={currentSavedPage+1===savedPages}>Next</button>
+        </nav>
         {#if shelf.books.length===0}<p>No saved editions yet. Choose an EPUB and explicitly add it after previewing.</p>{/if}
-        {#each shelf.books as book (book.sha256)}
+        {#each shownSaved as book (book.sha256)}
           <article class="saved-edition">
             <div><h3>{book.title??"Untitled edition"}</h3><p>{book.creators.join(", ")||"Creator not supplied"}</p><p>{(book.bytes/1048576).toFixed(2)} MiB / {book.language??"Language not supplied"}</p><details><summary>Stored edition metadata (verify on open)</summary><p class="digest">{book.sha256}</p><p>{book.identifier??"Identifier not supplied"}</p><p>Publisher rights statement: {book.rights_statement??"Not supplied"} (not clearance)</p><p>Age recommendation not provided.</p></details></div>
             <button type="button" class="btn" disabled={busy||saving} onclick={()=>choose(book.sha256)}>Open saved edition</button>
@@ -238,6 +260,17 @@
 
 <style>
   .longform {max-width:1200px;margin:auto;padding:clamp(12px,2vw,24px)}
+  .longform.is-landing {margin:0 auto;width:100%;padding:.25rem 0;display:flex;flex-direction:column;gap:.35rem}
+  .is-landing .local-shelf {padding:.5rem .75rem}
+  .is-landing .local-shelf h2 {margin:.1rem 0;font-size:1.15rem}
+  .is-landing .shelf-intro {margin:.2rem 0;font-size:.82rem}
+  .is-landing .saved-pagination {justify-content:space-between;gap:.3rem}
+  .is-landing .saved-edition {padding:.4rem 0;align-items:center;gap:.4rem}
+  .is-landing .saved-edition p {margin:0;font-size:.78rem;line-height:1.2}
+  .is-landing .saved-edition h3 {font-size:.95rem;margin:0}
+  .is-landing .saved-edition details {font-size:.78rem}
+  .is-landing .saved-edition details[open] {max-height:8rem;overflow:auto}
+  .privacy {margin:.15rem 0}.privacy p{margin:.3rem 0}
   .lf-toolbar,.lf-nav {display:flex;gap:.65rem;align-items:center;flex-wrap:wrap}
   .font-label {display:flex;align-items:center;gap:.5rem;margin-inline-start:auto}
   .privacy,.source-note {font-size:.9rem;color:var(--text-muted,#525b69)}
@@ -257,8 +290,21 @@
   .local-shelf {padding:16px;border:1px solid var(--border,#b0abaa);border-radius:12px}
   .saved-edition {display:flex;justify-content:space-between;align-items:start;gap:16px;padding:16px 0;border-top:1px solid var(--border,#b0abaa);overflow-wrap:anywhere}
   .saved-edition h3 {margin:0 0 6px}
-  .empty-reader {padding:clamp(24px,5vw,68px);text-align:center}
   .chapter-paper footer {font-size:.9rem;border-top:1px solid #d8cbb2;padding-top:16px;margin-top:24px;justify-content:space-between}
   @media(max-width:750px){.lf-layout{grid-template-columns:1fr}.font-label{margin-inline-start:0}.chapter-list{padding:12px}.chapter-paper{padding:16px}}
+  .longform:not(.is-landing){height:100%;min-height:0;display:flex;flex-direction:column;gap:.35rem;padding:.3rem}
+  .longform:not(.is-landing) .lf-toolbar{gap:.35rem;font-size:.78rem}
+  .longform:not(.is-landing) .lf-toolbar .btn{padding:.35rem .65rem;min-height:32px}
+  .lf-layout{flex:1;min-height:0;align-items:stretch;grid-template-columns:minmax(170px,230px) minmax(0,1fr);gap:.5rem}
+  .chapter-list{min-height:0;overflow:auto;padding:.65rem}.chapter-list select{margin:.3rem 0}.chapter-list details{margin-top:.75rem}
+  .chapter-paper{display:flex;flex-direction:column;min-height:0;padding:.65rem;gap:.4rem}
+  .lf-screen-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+  .lf-flow-content{height:100%;column-width:var(--screen-width,100%);column-gap:24px;column-fill:auto;overflow-wrap:anywhere}
+  .lf-flow-content .chapter-text{max-width:none;line-height:1.55;margin:0 0 .8em}
+  .chapter-paper .lf-nav{justify-content:space-between;gap:.25rem;font-size:.78rem;margin:0;padding:.25rem 0;border-top:1px solid #d8cbb2}
+  .chapter-paper .lf-nav .btn{min-height:30px;padding:.25rem .45rem}
+  .lf-flow-content :global(.original-art){break-inside:avoid;max-width:100%;margin:.4rem auto}
+  .lf-flow-content :global(.original-art img){max-height: min(33vh, 100%);max-width:100%;object-fit:contain}
+  @media(max-width:750px){.lf-layout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.chapter-list{max-height:9rem}.chapter-list p{margin:.15rem 0}.chapter-list details{margin:.2rem 0}}
 </style>
 

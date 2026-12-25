@@ -134,5 +134,40 @@ describe("ephemeral longform reader",()=>{
     expect(ipc).toHaveBeenCalledWith("open_longform_library",{owner:expect.any(String),id:sha});
     expect(ipc.mock.calls.filter(c=>c[0]==="add_longform_library")).toHaveLength(1);
   });
+  it("bounds saved edition landing and reaches all six with explicit pages",async()=>{
+    const books=Array.from({length:6},(_,i)=>({sha256:String(i).repeat(64),bytes:112,title:"Saved "+(i+1),creators:["Writer"],language:"en",identifier:null,rights_statement:null,age_suggestion:null}));
+    ipc.mockImplementation(async command=>command==="list_longform_library"?{...emptyShelf,books,used_bytes:672} as never:undefined as never);
+    app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
+    await vi.waitFor(()=>expect(host.querySelectorAll(".saved-edition").length).toBeGreaterThan(0));
+    const seen=new Set<string>();
+    const read=()=>{const rows=Array.from(host.querySelectorAll(".saved-edition"));expect(rows.length).toBeLessThanOrEqual(4);rows.forEach(r=>seen.add(r.querySelector("h3")!.textContent!));};
+    read();const next=()=>host.querySelector<HTMLButtonElement>('[aria-label="Next saved editions page"]')!;
+    expect(next()).not.toBeNull();
+    while(!next().disabled){next().click();flushSync();read();}
+    expect(seen.size).toBe(6);expect(host.querySelector<HTMLButtonElement>('[aria-label="Previous saved editions page"]')!.disabled).toBe(false);
+  });
 });
 
+
+it("pages a long original chapter without truncating its text or moving chapter controls",async()=>{
+  const text=Array.from({length:140},(_,i)=>"Original paragraph "+i);
+  ipc.mockImplementation(async(command)=>{
+    if(command==="list_longform_library")return emptyShelf as never;
+    if(command==="open_longform_preview")return header as never;
+    if(command==="longform_chapter")return {index:0,start:0,next:null,total_blocks:140,heading:"First",text_blocks:text,art:[],stripped_external_links:0} as never;
+    return undefined as never;
+  });
+  app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
+  click("Choose local EPUB");
+  await vi.waitFor(()=>expect(host.querySelectorAll(".chapter-text").length).toBe(140));
+  const flow=host.querySelector(".lf-screen-flow") as HTMLDivElement;
+  Object.defineProperties(flow,{clientWidth:{configurable:true,value:300},scrollWidth:{configurable:true,value:1272}});
+  flow.dispatchEvent(new Event("scroll"));flushSync();
+  click("Next screen");
+  expect(flow.scrollLeft).toBe(324);
+  expect(host.querySelector(".screen-nav")?.textContent).toContain("Screen 2 / 4");
+  expect(host.querySelectorAll(".chapter-text").length).toBe(140);
+  expect(host.querySelector(".chapter-text:last-of-type")?.textContent).toBe("Original paragraph 139");
+  expect(flow.contains(host.querySelector(".screen-nav"))).toBe(false);
+  expect(flow.contains(host.querySelector(".chapter-paper footer"))).toBe(false);
+});

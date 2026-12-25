@@ -66,7 +66,7 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="app-shell" class:is-builder={view.name === "storyboard"} class:reduce-motion={reduceMotion}>
+<div class="app-shell" class:is-library={view.name === "shelf"} class:is-longform={view.name === "longform"} class:is-reader={view.name === "reader"} class:is-builder={view.name === "storyboard"} class:reduce-motion={reduceMotion}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="app-header">
     <div class="header-inner">
@@ -85,8 +85,10 @@
     {#if view.name === "artwork"}
       <ArtworkLibrary onBack={goShelf} />
     {:else if view.name === "shelf"}
-      <button type="button" class="btn" onclick={()=>{view={name:"artwork"};}}>Illustrations library (review)</button>
-      <button type="button" class="btn" onclick={()=>{view={name:"longform"};}}>Long-form library / read EPUB</button>
+      <nav class="library-links" aria-label="Other library views">
+        <button type="button" class="btn btn-secondary" onclick={()=>{view={name:"artwork"};}}>Illustrations library (review)</button>
+        <button type="button" class="btn btn-secondary" onclick={()=>{view={name:"longform"};}}>Long-form library / read EPUB</button>
+      </nav>
       {#key shelfKey}
         <Shelf
           {viewMode}

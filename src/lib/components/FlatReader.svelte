@@ -56,6 +56,35 @@
     return Math.min(Math.max(0, i), publication.pages.length);
   }
 
+  let flow = $state<HTMLDivElement | null>(null);
+  let viewWidth = $state(0);
+  let spread = $state(0);
+  let spreads = $state(1);
+  let wrapArt = $state(false);
+  function measureFlow() {
+    if (!flow) return;
+    const w = flow.clientWidth;
+    if (w <= 0) return;
+    viewWidth = w;
+    spreads = Math.max(1, Math.ceil((flow.scrollWidth + 24) / (w + 24) - 0.01));
+    spread = Math.min(spreads-1, Math.round(flow.scrollLeft / (w + 24)));
+  }
+  function moveSpread(delta: number) {
+    if (!flow) return;
+    flow.scrollLeft = Math.max(0, Math.min(spreads-1, spread+delta)) * (viewWidth+24);
+    measureFlow();
+  }
+  $effect(() => {
+    const el=flow; void index; void imageUri; void readerSettings.typeScale; void annotating; void wrapArt;
+    if (!el) return;
+    const obs=typeof ResizeObserver === "undefined"?null:new ResizeObserver(measureFlow);
+    obs?.observe(el); if(el.firstElementChild) obs?.observe(el.firstElementChild);
+    const mutation=typeof MutationObserver==="undefined"?null:new MutationObserver(measureFlow);
+    mutation?.observe(el,{childList:true,subtree:true});
+    el.addEventListener("load",measureFlow,true);
+    void tick().then(measureFlow);
+    return () => {obs?.disconnect();mutation?.disconnect();el.removeEventListener("load",measureFlow,true);};
+  });
   let headingEl = $state<HTMLHeadingElement | null>(null);
   let sheetEl = $state<HTMLDivElement | null>(null);
   // initialIndex is intentionally initial-only: later turns report via onIndexChange.
@@ -99,8 +128,8 @@
     stopSpeaking();
     index = clamped;
     onIndexChange?.(clamped);
-    // One document scroll surface: reveal the beginning of the newly selected page.
-    void tick().then(() => sheetEl?.scrollIntoView?.({ block: "start", behavior: "auto" }));
+    spread = 0;
+    void tick().then(() => { if(flow) {flow.scrollLeft=0;flow.scrollTop=0;} measureFlow(); });
   }
   let coverUri = $state<string | null>(null);
   let imageUri = $state<string | null>(null);
@@ -579,8 +608,13 @@
     ) {
       return;
     }
-    if (event.key === "ArrowLeft") prev();
-    else if (event.key === "ArrowRight") next();
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault();
+      if (!isCover && !annotating && event.key === "ArrowLeft" && spread > 0) moveSpread(-1);
+      else if (!isCover && !annotating && event.key === "ArrowRight" && spread + 1 < spreads) moveSpread(1);
+      else if (event.key === "ArrowLeft") prev();
+      else next();
+    }
   }
 
   function handleTouchStart(event: TouchEvent) {
@@ -599,6 +633,8 @@
     touchStartX = null;
     touchStartY = null;
     if (Math.abs(dx) <= Math.abs(dy)) return;
+    // Native horizontal scroll owns swipes on split screens.
+    if (!isCover && !annotating && spreads > 1) return;
     if (dx <= -48) next();
     else if (dx >= 48) prev();
   }
@@ -606,6 +642,7 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
+<section class="quiet-reader-shell">
 <div class="toolbar">
   <button type="button" class="btn btn-secondary" onclick={goBack} aria-label="Back to library">
     &larr; Library
@@ -622,7 +659,7 @@
   <p>This book has no pages yet.</p>
 {:else}
   <nav class="reader-nav" aria-label="Reader pages">
-    <button type="button" class="btn btn-secondary" onclick={prev} disabled={index === 0}>
+    <button type="button" class="btn btn-secondary" onclick={prev} disabled={index === 0} title="Previous source page">
       &larr; Previous
     </button>
     <span class="reader-count" role="status" aria-live="polite">
@@ -632,6 +669,7 @@
       type="button"
       class="btn btn-secondary"
       onclick={next}
+      title="Next source page"
       disabled={index === pageCount}
     >
       Next &rarr;
@@ -736,11 +774,19 @@
   {/if}
   {#if annotating}
     <p class="quiet-voice-hint" role="status">
-      Annotating: draw on the page with mouse, touch, or pen.
+      Annotating original page: draw with mouse, touch, or pen. Scroll inside the page if needed; ink keeps its original page coordinates.
     </p>
   {/if}
 
-  <div class={`quiet-desk desk-${readerSettings.deskTheme}`}>
+  {#if !isCover && !annotating}
+    <nav class="text-spread-nav" aria-label="Reading screen pages">
+      <button type="button" class="btn btn-secondary btn-compact" onclick={()=>moveSpread(-1)} disabled={spread===0}>Previous text</button>
+      <span role="status">Screen {spread+1} / {spreads}</span>
+      <button type="button" class="btn btn-secondary btn-compact" onclick={()=>moveSpread(1)} disabled={spread>=spreads-1}>Next text</button>
+      {#if hasPageArt && viewWidth>=560}<button type="button" class="btn btn-secondary btn-compact" aria-pressed={wrapArt} onclick={()=>wrapArt=!wrapArt}>{wrapArt?"Center art":"Wrap text around art"}</button>{/if}
+    </nav>
+  {/if}
+  <div class={`quiet-desk desk-${readerSettings.deskTheme}`} class:annotation-mode={annotating}>
     <nav class="quiet-markers" aria-label="Page markers">
       <button
         type="button"
@@ -811,13 +857,15 @@
         bind:this={sheetEl}
         class={`reader-page reader-layout-${current.layout} quiet-sheet`}
         class:has-art={imageUri !== null && current.layout !== "text-only"}
+        class:screen-page={!annotating}
+        class:wrap-art={wrapArt && viewWidth>=560}
         style={`--quiet-scale: ${readerSettings.typeScale}`}
         role="region"
         aria-label={`Page ${index} of ${pageCount}`}
         ontouchstart={handleTouchStart}
         ontouchend={handleTouchEnd}
       >
-        <div class="quiet-sheet-body">
+        <div class="screen-flow" bind:this={flow} onscroll={measureFlow} style:--screen-width={viewWidth+"px"}><div class="quiet-sheet-body">
           <canvas
             class="quiet-ink"
             class:is-live={annotating}
@@ -882,7 +930,7 @@
               <p class="page-empty">This page has no story text yet.</p>
             {/if}
           </div>
-        </div>
+        </div></div>
       </div>
     {/if}
   </div>
@@ -1011,3 +1059,4 @@
     </aside>
   {/if}
 {/if}
+</section>
