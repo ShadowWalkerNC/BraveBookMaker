@@ -2,7 +2,12 @@
 name = "pagemaster"
 version = "0.1.0"
 edition = "2021"
+default-run = "pagemaster"
 license = "MIT OR Apache-2.0"
+
+[[bin]]
+name = "pagemaster-library-cli"
+path = "src/bin/library_cli.rs"
 
 [lib]
 name = "pagemaster_lib"
