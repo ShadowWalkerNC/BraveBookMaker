@@ -11,6 +11,7 @@ const sha = "a".repeat(64);
 const header = {session:"1:"+sha,sha256:sha,bytes:112,title:"Fictional preview",creators:["Test writer"],language:"en",identifier:null,rights_statement:null,
   chapters:[{heading:"First",linear:true,blocks:2,art:1},{heading:"Second",linear:true,blocks:1,art:0}]};
 const png = "data:image/png;base64,iVBORw0KGgo=";
+const emptyShelf={books:[],used_bytes:0,max_bytes:536870912,max_books:32,pending_count:0};
 let host:HTMLElement; let app:ReturnType<typeof mount> | undefined;
 function click(label:string) {
   const button = Array.from(host.querySelectorAll("button")).find(b=>b.textContent?.trim()===label);
@@ -29,6 +30,7 @@ afterEach(async () => {
 describe("ephemeral longform reader",()=>{
   it("reads typed chunks, renders real local raster response, navigates and closes",async()=>{
     ipc.mockImplementation(async (command, args) => {
+      if(command==="list_longform_library") return emptyShelf as never;
       if(command==="open_longform_preview") return header as never;
       if(command==="longform_chapter"){
         const {index,start}=args as {index:number;start:number};
@@ -75,6 +77,7 @@ describe("ephemeral longform reader",()=>{
     const markers=[{resource_id:0,after_text_blocks:0,alt:"A",internal_name:"a.png"},{resource_id:1,after_text_blocks:1,alt:"B",internal_name:"b.png"}];
     const image={data_uri:png,width:2,height:3,source_width:2,source_height:3,source_sha256:"b".repeat(64),edition_sha256:sha};
     ipc.mockImplementation(async(command,args)=>{
+      if(command==="list_longform_library")return emptyShelf as never;
       if(command==="open_longform_preview"){
         firstOwner=(args as {owner:string}).owner; return header as never;
       }
@@ -99,6 +102,37 @@ describe("ephemeral longform reader",()=>{
     app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
     click("Choose local EPUB");
     await vi.waitFor(()=>expect(firstOwner).not.toBe(oldOwner));
+  });
+  it("explicitly saves the current original and reopens by stored digest after remount",async()=>{
+    let saved=false;
+    const book={sha256:sha,bytes:112,title:"Fictional preview",creators:["Test writer"],language:"en",identifier:null,rights_statement:null,age_suggestion:null};
+    ipc.mockImplementation(async(command,args)=>{
+      if(command==="list_longform_library")return (saved?{...emptyShelf,books:[book],used_bytes:112}:emptyShelf) as never;
+      if(command==="open_longform_preview"||command==="open_longform_library")return header as never;
+      if(command==="longform_chapter")return {index:0,start:0,next:null,total_blocks:1,heading:"First",text_blocks:["Original text"],art:[],stripped_external_links:0} as never;
+      if(command==="add_longform_library"){
+        const a=args as {owner:string;session:string};expect(a.session).toBe(header.session);expect(a.owner).toMatch(/^[a-f0-9-]{36}$/);
+        saved=true;return {sha256:sha,duplicate:false} as never;
+      }
+      return undefined as never;
+    });
+    app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
+    await vi.waitFor(()=>expect(host.textContent).toContain("No saved editions yet"));
+    expect(ipc.mock.calls.some(c=>c[0]==="add_longform_library")).toBe(false);
+    click("Choose local EPUB");
+    await vi.waitFor(()=>expect(host.textContent).toContain("Original text"));
+    expect(ipc.mock.calls.some(c=>c[0]==="add_longform_library")).toBe(false);
+    click("Add to local library");
+    await vi.waitFor(()=>expect(host.textContent).toContain("Saved in local library"));
+    expect(ipc.mock.calls.filter(c=>c[0]==="add_longform_library")).toHaveLength(1);
+    if(app){await unmount(app);app=undefined;}
+    app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
+    await vi.waitFor(()=>expect(host.textContent).toContain("Open saved edition"));
+    expect(host.textContent).toContain("stored source metadata, not a fresh verification");
+    click("Open saved edition");
+    await vi.waitFor(()=>expect(host.textContent).toContain("Original text"));
+    expect(ipc).toHaveBeenCalledWith("open_longform_library",{owner:expect.any(String),id:sha});
+    expect(ipc.mock.calls.filter(c=>c[0]==="add_longform_library")).toHaveLength(1);
   });
 });
 

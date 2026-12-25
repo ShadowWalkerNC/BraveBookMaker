@@ -728,6 +728,51 @@ fn first_heading(n: &Node) -> Option<String> {
     n.elements().find_map(first_heading)
 }
 
+/// Metadata-only shelf listing. Validate archive identity and parse only
+/// container/OPF, never chapter content, images or external sources.
+#[derive(Debug,Serialize,serde::Deserialize,PartialEq,Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogMetadata {
+    pub sha256:String, pub bytes:usize, pub title:Option<String>,
+    pub creators:Vec<String>, pub language:Option<String>,
+    pub identifier:Option<String>, pub rights_statement:Option<String>,
+    pub age_suggestion:Option<String>,
+}
+impl CatalogMetadata {
+    /// Enforce the same source and stored-metadata shape at every boundary.
+    pub fn validate(&self)->Result<()> {
+        if self.sha256.len()!=64 || !self.sha256.bytes().all(|b|b.is_ascii_digit()||matches!(b,b'a'..=b'f'))
+            || !(22..=ARCHIVE_MAX).contains(&self.bytes) || self.age_suggestion.is_some() {
+            return Err(err("Invalid shelf metadata source identity"));
+        }
+        let fields=self.title.iter().chain(self.language.iter()).chain(self.identifier.iter())
+            .chain(self.rights_statement.iter()).chain(self.creators.iter());
+        let total=fields.clone().map(String::len).fold(0usize,usize::saturating_add);
+        if total>64*1024 || self.creators.len()>64 {
+            return Err(err("Shelf metadata exceeds beta limits"));
+        }
+        if fields.into_iter().any(|s|s.is_empty()||normalize(s)!=*s) {
+            return Err(err("Shelf source text is not normalized"));
+        }
+        Ok(())
+    }
+}
+pub fn catalog_metadata(bytes:&[u8])->Result<CatalogMetadata>{
+    let mut a=Archive::open(bytes)?;
+    let container=a.xml("META-INF/container.xml",false)?;
+    if container.name!="container"{return Err(err("Invalid EPUB container root"))}
+    let root=container.child("rootfiles")?.child("rootfile")?;
+    if attr(root,"media-type")?!="application/oebps-package+xml"{return Err(err("Unsupported package media type"))}
+    let opf=resolve("",attr(root,"full-path")?,false)?;
+    let package=a.xml(&opf,false)?;
+    if package.name!="package"{return Err(err("Invalid OPF root"))}
+    let n=package.child("metadata")?;
+    let (title,creators,language,identifier,rights_statement)=(one(n,"title"),metadata(n,"creator"),one(n,"language"),one(n,"identifier"),one(n,"rights"));
+    let meta=CatalogMetadata{sha256:digest_hex(bytes),bytes:bytes.len(),title,creators,language,identifier,rights_statement,age_suggestion:None};
+    meta.validate()?;
+    Ok(meta)
+}
+
 /// Inspect original EPUB bytes without extraction or alteration. A rejected
 /// archive is never partially admitted. Returned strings are plain text only;
 /// never use them with raw-HTML APIs. Artwork is metadata, not rendered bytes.

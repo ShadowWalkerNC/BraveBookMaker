@@ -198,6 +198,13 @@ impl PreviewStore {
             if s.pending.as_ref().is_some_and(|p| p.ticket == ticket) { s.pending = None; }
         }
     }
+    /// Explicit Add can snapshot only the current matching mount and session.
+    /// Accepted copy can finish after navigation; nothing writes by default.
+    pub fn admission_bytes(&self,owner:&str,session:&str)->Result<Arc<Vec<u8>>,String>{
+        let s=self.0.lock().map_err(|_|"Preview unavailable")?;
+        let a=s.active.as_ref().filter(|a|a.owner==owner&&a.session==session).ok_or("Preview is closed or replaced")?;
+        Ok(a.original.clone())
+    }
     pub fn chapter(
         &self,
         session: &str,

@@ -3,6 +3,7 @@ mod db;
 mod export_epub;
 pub mod longform_epub;
 mod longform_preview;
+mod longform_shelf;
 mod export_pdf;
 mod models;
 mod publication;
@@ -928,6 +929,26 @@ async fn open_longform_preview(
     }).await;
     caller.complete();
     result
+}
+#[tauri::command]
+async fn list_longform_library(shelf:State<'_,longform_shelf::ShelfStore>)->Result<longform_shelf::ShelfListing,String>{
+    let shelf=shelf.inner().clone();run_blocking(move||shelf.list()).await
+}
+#[tauri::command]
+async fn add_longform_library(
+    shelf:State<'_,longform_shelf::ShelfStore>,preview:State<'_,longform_preview::PreviewStore>,owner:String,session:String
+)->Result<longform_shelf::AddResult,String>{
+    let shelf=shelf.inner().clone();let preview=preview.inner().clone();
+    run_blocking(move||{let bytes=preview.admission_bytes(&owner,&session)?;shelf.add(&bytes)}).await
+}
+#[tauri::command]
+async fn open_longform_library(
+    shelf:State<'_,longform_shelf::ShelfStore>,preview:State<'_,longform_preview::PreviewStore>,owner:String,id:String
+)->Result<Option<longform_preview::PreviewHeader>,String>{
+    let shelf=shelf.inner().clone();
+    let (permit,caller)=preview.begin(owner)?;
+    let result=run_blocking(move||permit.finish(shelf.reopen(&id).map(Some))).await;
+    caller.complete();result
 }
 #[tauri::command]
 fn longform_chapter(preview:State<'_,longform_preview::PreviewStore>,session:String,index:usize,start:usize)
@@ -2137,6 +2158,7 @@ pub fn run() {
             let path = db_path(&app_data_dir);
             let db = if setup_layout.is_review_mode { Database::open_empty_review(&path)? } else { Database::open(&path)? };
             app.manage(db);
+            app.manage(longform_shelf::ShelfStore::new(app_data_dir));
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2150,6 +2172,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             open_longform_preview,
+            list_longform_library,
+            add_longform_library,
+            open_longform_library,
             longform_chapter,
             longform_art,
             close_longform_preview,
