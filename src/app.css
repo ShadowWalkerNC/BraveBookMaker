@@ -2900,3 +2900,86 @@ h2[tabindex="-1"]:focus {
     grid-template-columns: 1fr;
   }
 }
+
+/* Bounded library viewport: controls remain in reach, no body scroll.
+   ponytail: accessible inner fallback on exceptionally short/narrow windows
+   rather than clipping actions or reducing readable text. */
+.app-shell.is-library,.app-shell.is-longform,.app-shell.is-reader {
+  height:100dvh;min-height:0;overflow:hidden;
+}
+.is-library .app-main,.is-longform .app-main,.is-reader .app-main {
+  min-height:0;overflow:auto;max-width:72rem;padding:.45rem .75rem;
+}
+.app-shell.is-library .app-header,.app-shell.is-longform .app-header,.app-shell.is-reader .app-header {
+  padding:.2rem .75rem;
+}
+.is-library .library-links {display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.25rem;}
+.is-library .studio-hero {margin-bottom:.25rem;padding-bottom:.25rem;gap:.35rem}
+.is-library .studio-hero h2 {font-size:1.25rem}
+.is-library .hero-sub {font-size:.82rem}
+.is-library .hero-actions,.is-library .view-toggle {gap:.2rem}
+.is-library .btn {padding:.25rem .55rem}
+.shelf-pagination {display:flex;align-items:center;justify-content:space-between;gap:.4rem;margin:.25rem 0;flex-shrink:0}
+.is-library .spine-shelf-wrap {margin-bottom:.35rem}
+.is-library .shelf-interaction-hint {margin:0 0 .2rem;font-size:.78rem}
+.is-library .spine-shelf {min-height:0;padding:.6rem .65rem 0;gap:.5rem;flex-wrap:nowrap;justify-content:center}
+.is-library .spine-shelf li {flex:1 1 0;max-width:10rem}
+.is-library .book-spine {width:100%;height:clamp(7rem,25vh,10.5rem);padding:.25rem .35rem;gap:.25rem}
+.is-library .book-spine .spine-author {font-size:.68rem}
+.is-library .shelf-ledge {height:.4rem}
+.is-library .spine-details {padding:.4rem .6rem;gap:.35rem}
+.is-library .spine-details-main {gap:.5rem}
+.is-library .spine-cover-thumb {height:3.4rem}
+.is-library .spine-cover-thumb img,.is-library .book-card-cover img {object-fit:contain}
+.is-library .spine-details h3 {font-size:1rem}
+.is-library .spine-details .byline {font-size:.78rem}
+.is-library .card-actions {gap:.25rem;padding-top:0}
+.is-library .shelf-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr));gap:.4rem}
+.is-library .book-card {padding:.4rem;gap:.2rem;border-bottom-width:4px}
+.is-library .book-card-cover {height:clamp(4.5rem,20vh,8rem)}
+.is-library .book-card h3 {font-size:.95rem}
+.is-library .book-card .byline {font-size:.78rem}
+.is-library .shelf3d-wrap {margin:0 0 .25rem}
+.is-library .shelf3d-stage {height:clamp(14.5rem,42vh,18rem)}
+.is-library .shelf3d-picker .btn {white-space:normal}
+@media(max-width:40rem){
+  .is-library .spine-details-main {flex:1 1 100%}
+  .is-library .library-links .btn {white-space:normal}
+  .is-library .hero-actions {align-items:flex-start}
+  .is-library .view-toggle {width:auto;flex-wrap:wrap}
+  .is-library .shelf-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))}
+}
+
+/* Reading screens are visual fragments only: source page IDs, word anchors, and manuscript remain unchanged. */
+.is-reader .app-main:has(.quiet-reader-shell){display:flex;flex-direction:column;min-height:0}
+.is-reader .reader-mode-bar{margin:0 0 .25rem;padding:0;gap:.35rem}
+.quiet-reader-shell{display:flex;flex-direction:column;flex:1;min-height:0;gap:.25rem;position:relative}
+.quiet-reader-shell .toolbar{margin:0;gap:.35rem}
+.quiet-reader-shell .toolbar h2{font-size:1.1rem;margin:0}
+.quiet-reader-shell .byline{font-size:.78rem;margin:0}
+.quiet-reader-shell .reader-nav,.quiet-reader-shell .quiet-tools{padding:.2rem;gap:.3rem;margin:0;position:static}
+.quiet-reader-shell .quiet-tools .btn,.quiet-reader-shell .reader-nav .btn{min-height:30px;padding:.25rem .5rem}
+.quiet-reader-shell .quiet-voice-hint{margin:0;font-size:.75rem}
+.text-spread-nav{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;font-size:.8rem}
+.quiet-reader-shell .quiet-desk{flex:1;min-height:0;min-width:0;padding:.35rem;gap:.4rem;overflow:hidden}
+.quiet-reader-shell .quiet-markers{max-height:100%;min-height:0}
+.quiet-reader-shell .quiet-sheet{min-height:0;max-height:100%;padding:.7rem;overflow:auto}
+.quiet-reader-shell .quiet-sheet.screen-page{display:flex;flex-direction:column;overflow:hidden}
+.quiet-sheet.screen-page .screen-flow{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain}
+.quiet-sheet.screen-page .quiet-sheet-body{display:block!important;height:100%;min-height:0;column-width:var(--screen-width,100%);column-gap:24px;column-fill:auto;overflow-wrap:anywhere}
+.quiet-sheet.screen-page .quiet-text-column{display:block;width:auto;max-width:none!important;margin:0!important}
+.quiet-sheet.screen-page .quiet-plate{position:static;break-inside:avoid;max-width:100%;margin:0 auto .75rem!important}
+.quiet-sheet.screen-page .quiet-plate img{object-fit:contain;max-height: min(30vh, 100%);max-width:100%;height:auto;width:auto}
+.quiet-sheet.screen-page .quiet-ink{display:none}
+.quiet-sheet.screen-page .story-render{overflow-wrap:anywhere}
+.quiet-sheet.screen-page .story-render p{margin:.2rem 0 .7rem;orphans:2;widows:2}
+@media(min-width:850px){.quiet-sheet.screen-page.wrap-art .quiet-plate{float:left;width:42%;margin:0 .9rem .4rem 0!important}}
+.quiet-reader-shell .reader-cover{display:flex;align-items:center;justify-content:center}
+.quiet-reader-shell .quiet-cover-body{height:100%;min-height:0;gap:.4rem}
+.quiet-reader-shell .reader-cover-art{flex:1;min-height:0;max-height:75%;margin:0}
+.quiet-reader-shell .reader-cover-art img{max-height:100%;max-width:100%;height:100%;width:auto;object-fit:contain}
+.quiet-reader-shell .reader-cover-meta{flex:none}
+.quiet-reader-shell .reader-cover-title{font-size:clamp(1rem,2.3vw,1.8rem);margin:.1rem 0}
+.quiet-reader-shell .reader-cover-author,.quiet-reader-shell .reader-cover-age,.quiet-reader-shell .reader-cover-dedication{margin:.1rem 0}
+.quiet-reader-shell .quiet-notes{position:absolute;inset:3.2rem .5rem .5rem auto;max-width:min(28rem,95%);max-height:none;overflow:auto;z-index:10;margin:0}
+.quiet-reader-shell .reader-audio-bar{margin:0;padding:.2rem}

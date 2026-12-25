@@ -115,6 +115,17 @@
       ? (books ?? []).filter((b) => !isSyntheticQaBook(b))
       : (books ?? []),
   );
+  let shelfPage = $state(0);
+  let viewportWidth = $state(1024);
+  let viewportHeight = $state(700);
+  let shelfSize = $derived(viewMode === "list"
+    ? (viewportWidth < 650 ? 1 : viewportWidth < 900 ? 2 : 3)
+    : (viewportWidth < 500 ? 2 : viewportWidth < 760 ? 3 : viewportWidth < 1000 ? 4 : viewMode === "3d" ? 4 : 5));
+  let shelfPages = $derived(Math.max(1,Math.ceil(visibleBooks.length/shelfSize)));
+  let currentShelfPage = $derived(Math.min(shelfPage,shelfPages-1));
+  let displayedBooks = $derived(visibleBooks.slice(currentShelfPage*shelfSize,(currentShelfPage+1)*shelfSize));
+  let useStaticShelf = $derived(viewMode === "3d" && (reduceMotion || viewportWidth < 650 || viewportHeight < 580));
+  function moveShelfPage(delta:number){shelfPage=Math.max(0,Math.min(shelfPages-1,currentShelfPage+delta));}
   let totalWritten = $derived(
     visibleBooks.reduce((sum, b) => sum + b.written_pages, 0),
   );
@@ -123,7 +134,7 @@
   );
 
   function toggleHideQaBooks() {
-    hideQaBooks = !hideQaBooks;
+    hideQaBooks = !hideQaBooks; shelfPage=0;
     try {
       localStorage.setItem(HIDE_QA_KEY, hideQaBooks ? "true" : "false");
     } catch {
@@ -186,6 +197,7 @@
   }
 </script>
 
+<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
 <section class="studio-hero" aria-labelledby="library-heading">
   <div>
     <h2 id="library-heading" tabindex="-1" bind:this={headingEl}>Your Library</h2>
@@ -212,7 +224,7 @@
         class="btn btn-secondary"
         class:is-pressed={viewMode === "spine"}
         aria-pressed={viewMode === "spine"}
-        onclick={() => onViewModeChange("spine")}
+        onclick={() => {shelfPage=0;onViewModeChange("spine")}}
       >
         Bookshelf
       </button>
@@ -222,7 +234,7 @@
         class:is-pressed={viewMode === "3d"}
         aria-pressed={viewMode === "3d"}
         title="Optional 3D shelf preview"
-        onclick={() => onViewModeChange("3d")}
+        onclick={() => {shelfPage=0;onViewModeChange("3d")}}
       >
         3D Shelf
       </button>
@@ -231,7 +243,7 @@
         class="btn btn-secondary"
         class:is-pressed={viewMode === "list"}
         aria-pressed={viewMode === "list"}
-        onclick={() => onViewModeChange("list")}
+        onclick={() => {shelfPage=0;onViewModeChange("list")}}
       >
         Grid
       </button>
@@ -260,6 +272,14 @@
     <button type="button" class="btn btn-primary" onclick={onNew}>+ New Book</button>
   </div>
 </section>
+{#if visibleBooks.length > 0}
+  <nav class="shelf-pagination" aria-label="Shelf pages">
+    <button type="button" class="btn btn-secondary" aria-label="Previous shelf page" onclick={()=>moveShelfPage(-1)} disabled={currentShelfPage===0}>Previous</button>
+    <span role="status" aria-live="polite">Shelf {currentShelfPage+1} of {shelfPages} / {visibleBooks.length} books</span>
+    <button type="button" class="btn btn-secondary" aria-label="Next shelf page" onclick={()=>moveShelfPage(1)} disabled={currentShelfPage+1===shelfPages}>Next</button>
+  </nav>
+{/if}
+
 
 {#if actionError}
   <div class="status status-error" role="alert">
@@ -289,10 +309,10 @@
       <button type="button" class="btn btn-primary" onclick={onNew}>+ Create Your First Book</button>
     </p>
   </div>
-{:else if viewMode === "spine" || (viewMode === "3d" && reduceMotion)}
-  {#if viewMode === "3d" && reduceMotion}<p role="status" class="shelf3d-fallback-note">Reduced motion is on. Showing the accessible bookshelf without 3D motion.</p>{/if}
+{:else if viewMode === "spine" || useStaticShelf}
+  {#if useStaticShelf}<p role="status" class="shelf3d-fallback-note">{reduceMotion ? "Reduced motion is on." : "A compact display is active."} Showing the accessible bookshelf without 3D motion.</p>{/if}
   <SpineShelf
-    books={visibleBooks}
+    books={displayedBooks}
     {coverUris}
     {deletingId}
     {exportingId}
@@ -304,7 +324,7 @@
   />
 {:else if viewMode === "3d"}
   <Shelf3D
-    books={visibleBooks}
+    books={displayedBooks}
     {coverUris}
     {deletingId}
     {exportingId}
@@ -316,7 +336,7 @@
   />
 {:else}
   <ul class="shelf-grid">
-    {#each visibleBooks as book (book.id)}
+    {#each displayedBooks as book (book.id)}
       <li>
         <BookCard
           {book}

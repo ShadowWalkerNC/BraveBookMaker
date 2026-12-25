@@ -357,3 +357,21 @@ describe("animated shelf changed interaction gates",()=>{
     expect(stylesheet).toContain(".reduce-motion .book-spine.is-active {transition:none!important;transform:none!important;}");
   });
 });
+describe("bounded shelf viewport pages",()=>{
+ it("shows a bounded page of 13 books, and keyboard-operable next/previous expose every book",async()=>{
+  localStorage.clear();
+  mockedApi.listBooks.mockResolvedValue(Array.from({length:13},(_,i)=>makeBook({id:"p"+i,title:"Edition "+(i+1)})));
+  const host=mountComponent(Shelf,{viewMode:"spine",onViewModeChange:vi.fn(),onOpen:vi.fn(),onEdit:vi.fn(),onNew:vi.fn()});
+  await vi.waitFor(()=>{flushSync();expect(host.querySelectorAll(".book-spine").length).toBeGreaterThan(0);});
+  const seen=new Set<string>();
+  const read=()=>{const books=Array.from(host.querySelectorAll(".book-spine"));expect(books.length).toBeLessThanOrEqual(5);books.forEach(b=>seen.add(b.getAttribute("aria-label")!));};
+  read();
+  const next=()=>host.querySelector<HTMLButtonElement>('[aria-label="Next shelf page"]')!;
+  expect(next()).not.toBeNull();
+  while(!next().disabled){next().click();flushSync();read();}
+  expect(seen.size).toBe(13);
+  expect(host.querySelector(".spine-details .card-actions")).not.toBeNull();
+  const prev=host.querySelector<HTMLButtonElement>('[aria-label="Previous shelf page"]')!;
+  expect(prev.disabled).toBe(false);prev.click();flushSync();expect(next().disabled).toBe(false);
+ });
+});
