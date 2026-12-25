@@ -15,6 +15,7 @@ vi.mock("../api", () => ({
   readCoverImage: vi.fn(),
   readPageImage: vi.fn(),
   readPageAudio: vi.fn(),
+  listNarrationStatus: vi.fn(() => Promise.resolve([])),
   getReaderState: vi.fn(() => Promise.resolve([])),
   saveReaderState: vi.fn(() =>
     Promise.resolve({ page_key: "cover", note_text: "", ink_json: "[]", updated_at: "1" }),
