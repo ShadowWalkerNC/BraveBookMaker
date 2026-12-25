@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount, type Component } from "svelte";
 import type { Book, BookWithPages } from "../types";
@@ -16,6 +17,9 @@ vi.mock("../api", () => ({
   exportPdf: vi.fn(),
   exportEpub: vi.fn(),
   importBackup: vi.fn(),
+  pickAndInspectContentBundle: vi.fn(),
+  commitContentBundle: vi.fn(),
+  discardContentBundle: vi.fn(),
 }));
 
 import * as api from "../api";
@@ -38,6 +42,8 @@ function makeBook(overrides: Partial<Book> = {}): Book {
     cover_color: "#334b76",
     cover_image: null,
     cover_alt: "",
+    dedication: "",
+    credits: "",
     is_sample: false,
     created_at: "100",
     updated_at: "200",
@@ -214,5 +220,140 @@ describe("Shelf cover loading and Import Backup wiring", () => {
       expect(host.querySelectorAll(".book-card").length).toBe(3);
       expect(host.textContent).toContain("Imported Tale");
     });
+  });
+
+  it("uses trim-accurate --trim-aspect, unified Complete badge, and non-destructive QA filter", async () => {
+    localStorage.clear();
+    const books = [
+      makeBook({
+        id: "real",
+        title: "Real Book",
+        author: "Nate",
+        trim: "portrait-8.5x11",
+        written_pages: 8,
+        page_count: 8,
+      }),
+      makeBook({ id: "qa1", title: "Muse QA", author: "muse", trim: "trade-6x9" }),
+      makeBook({ id: "qa2", title: "V16 QA", author: "muse", trim: "square-8x8" }),
+    ];
+
+    const spineHost = mountComponent(SpineShelf, {
+      books: [books[0]],
+      coverUris: {},
+      deletingId: null,
+      exportingId: null,
+      onOpen: vi.fn(),
+      onEdit: vi.fn(),
+      onExportPdf: vi.fn(),
+      onExportEpub: vi.fn(),
+      onDelete: vi.fn(),
+    });
+    expect(spineHost.querySelector(".spine-cover-thumb")?.getAttribute("style")).toContain(
+      "--trim-aspect: 8.5 / 11",
+    );
+    expect(spineHost.querySelector(".badge-done")?.textContent?.trim()).toBe("Complete");
+
+    const cardHost = mountComponent(BookCard, {
+      book: books[0],
+      coverUri: null,
+      trimLabel: "Portrait 8.5×11 in",
+      deleting: false,
+      exporting: false,
+      onOpen: vi.fn(),
+      onEdit: vi.fn(),
+      onExportPdf: vi.fn(),
+      onExportEpub: vi.fn(),
+      onDelete: vi.fn(),
+    });
+    expect(cardHost.querySelector(".book-card-cover")?.getAttribute("style")).toContain(
+      "--trim-aspect: 8.5 / 11",
+    );
+    expect(cardHost.querySelector(".badge-done")?.textContent?.trim()).toBe("Complete");
+
+    mockedApi.listBooks.mockResolvedValue(books);
+    const shelfHost = mountComponent(Shelf, {
+      viewMode: "list",
+      onViewModeChange: vi.fn(),
+      onOpen: vi.fn(),
+      onEdit: vi.fn(),
+      onNew: vi.fn(),
+    });
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(shelfHost.querySelectorAll(".book-card").length).toBe(1);
+    });
+    expect(mockedApi.deleteBook).not.toHaveBeenCalled();
+
+    const showQaBtn = Array.from(shelfHost.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Show 2 QA test books"),
+    ) as HTMLButtonElement;
+    expect(showQaBtn).toBeDefined();
+    showQaBtn.click();
+    flushSync();
+
+    expect(shelfHost.querySelectorAll(".book-card").length).toBe(3);
+    expect(mockedApi.deleteBook).not.toHaveBeenCalled();
+    localStorage.clear();
+  });
+});
+
+describe("animated shelf changed interaction gates",()=>{
+  it("shows existing cover on the shelf; tap selects, Enter opens once, repeat and deleting target do not open",()=>{
+    const first=makeBook({id:"one",title:"First",cover_image:"actual.png",cover_alt:"Original cover"});
+    const second=makeBook({id:"two",title:"Second"});
+    const blocked=makeBook({id:"three",title:"Deleting"});
+    const onOpen=vi.fn();
+    const host=mountComponent(SpineShelf,{
+      books:[first,second,blocked],coverUris:{one:"data:image/png;base64,QAURI"},
+      deletingId:"three",exportingId:null,onOpen,onEdit:vi.fn(),onExportPdf:vi.fn(),onExportEpub:vi.fn(),onDelete:vi.fn(),
+    });
+    const buttons=host.querySelectorAll<HTMLButtonElement>("button.book-spine");
+    expect(buttons[0].querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,QAURI");
+    expect(buttons[1].textContent).toContain("No cover artwork");
+    buttons[1].click();flushSync();
+    expect(buttons[1].getAttribute("aria-pressed")).toBe("true");
+    expect(onOpen).not.toHaveBeenCalled();
+    buttons[0].focus();
+    const enter=new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true});
+    buttons[0].dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(onOpen).toHaveBeenCalledTimes(1);expect(onOpen).toHaveBeenCalledWith(first);
+    buttons[0].dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",repeat:true,bubbles:true,cancelable:true}));
+    buttons[2].dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));
+    expect(onOpen).toHaveBeenCalledTimes(1);expect(buttons[2].disabled).toBe(true);
+  });
+
+  it("recovers from a broken original-cover URI without inventing artwork and keeps Read available",()=>{
+    const book=makeBook({id:"one",cover_image:"missing.png"});
+    const onOpen=vi.fn();
+    const host=mountComponent(SpineShelf,{
+      books:[book],coverUris:{one:"data:image/png;base64,BROKEN"},deletingId:null,exportingId:null,onOpen,onEdit:vi.fn(),onExportPdf:vi.fn(),onExportEpub:vi.fn(),onDelete:vi.fn(),
+    });
+    host.querySelector(".shelf-book-art img")!.dispatchEvent(new Event("error"));flushSync();
+    expect(host.querySelector(".shelf-book-art img")).toBeNull();
+    expect(host.querySelector(".spine-cover-thumb img")).toBeNull();
+    expect(host.textContent).toContain("Cover unavailable");
+    const read=Array.from(host.querySelectorAll("button")).find((b)=>b.textContent?.trim()==="Read")!;
+    read.click();expect(onOpen).toHaveBeenCalledWith(book);
+  });
+
+  it("uses static accessible bookshelf for explicit reduced-motion 3D selection and has authored no-motion CSS",async()=>{
+    mockedApi.listBooks.mockResolvedValue([makeBook()]);
+    const toggle=vi.fn();
+    const host=mountComponent(Shelf,{
+      viewMode:"3d",reduceMotion:true,systemReduced:false,onToggleMotion:toggle,
+      onViewModeChange:vi.fn(),onOpen:vi.fn(),onEdit:vi.fn(),onNew:vi.fn(),
+    });
+    await vi.waitFor(()=>{flushSync();expect(host.querySelector(".book-spine")).not.toBeNull();});
+    expect(host.querySelector(".shelf3d-stage")).toBeNull();
+    expect(host.textContent).toContain("Reduced motion is on");
+    const toggleBtn=Array.from(host.querySelectorAll("button")).find((b)=>b.textContent?.trim()==="Motion reduced")!;
+    expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+    toggleBtn.click();expect(toggle).toHaveBeenCalledTimes(1);
+    const stylesheet=readFileSync("src/app.css","utf8");
+    expect(stylesheet).toContain(".reduce-motion .reader-enter {animation:none;}");
+    expect(stylesheet).toMatch(/@media \(prefers-reduced-motion:reduce\)\s*\{\s*\.reader-enter \{animation:none;/);
+    expect(stylesheet).toContain(".reduce-motion .book-spine.is-active {transition:none!important;transform:none!important;}");
   });
 });

@@ -98,11 +98,23 @@ pub fn list_offline_voices() -> Result<Vec<OfflineVoice>, String> {
 }
 
 #[cfg(windows)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn synthesize_to_wav(
     raw_text: &str,
     voice_name: Option<&str>,
     rate: i32,
     out_path: &Path,
+) -> Result<(), String> {
+    synthesize_to_wav_in_dir(raw_text, voice_name, rate, out_path, None)
+}
+
+#[cfg(windows)]
+pub fn synthesize_to_wav_in_dir(
+    raw_text: &str,
+    voice_name: Option<&str>,
+    rate: i32,
+    out_path: &Path,
+    scratch_dir: Option<&Path>,
 ) -> Result<(), String> {
     let spoken = story_to_spoken_text(raw_text);
     if spoken.trim().is_empty() {
@@ -110,7 +122,11 @@ pub fn synthesize_to_wav(
     }
     let clamped_rate = rate.clamp(-4, 4);
 
-    let text_file = std::env::temp_dir().join(format!("pagemaster-tts-{}.txt", uuid::Uuid::new_v4()));
+    let temp_base = match scratch_dir {
+        Some(dir) => dir.to_path_buf(),
+        None => std::env::temp_dir(),
+    };
+    let text_file = temp_base.join(format!("pagemaster-tts-{}.txt", uuid::Uuid::new_v4()));
     fs::write(&text_file, spoken.as_bytes())
         .map_err(|e| format!("Could not prepare temporary narration text: {e}"))?;
 
@@ -163,11 +179,23 @@ try {
 }
 
 #[cfg(not(windows))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn synthesize_to_wav(
     _raw_text: &str,
     _voice_name: Option<&str>,
     _rate: i32,
     _out_path: &Path,
+) -> Result<(), String> {
+    Err("Offline built-in voice synthesis is only available on Windows.".into())
+}
+
+#[cfg(not(windows))]
+pub fn synthesize_to_wav_in_dir(
+    _raw_text: &str,
+    _voice_name: Option<&str>,
+    _rate: i32,
+    _out_path: &Path,
+    _scratch_dir: Option<&Path>,
 ) -> Result<(), String> {
     Err("Offline built-in voice synthesis is only available on Windows.".into())
 }

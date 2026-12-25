@@ -15,6 +15,10 @@ vi.mock("../api", () => ({
   readCoverImage: vi.fn(),
   readPageImage: vi.fn(),
   readPageAudio: vi.fn(),
+  getReaderState: vi.fn(() => Promise.resolve([])),
+  saveReaderState: vi.fn(() =>
+    Promise.resolve({ page_key: "cover", note_text: "", ink_json: "[]", updated_at: "1" }),
+  ),
   deleteBook: vi.fn(),
   exportPdf: vi.fn(),
   exportEpub: vi.fn(),
@@ -40,6 +44,8 @@ function makeBook(overrides: Partial<Book> = {}): Book {
     cover_color: "#2a5c4f",
     cover_image: null,
     cover_alt: "",
+    dedication: "",
+    credits: "",
     is_sample: false,
     created_at: "100",
     updated_at: "200",
@@ -93,7 +99,7 @@ describe("Three.js 3D Shelf & Reader fallbacks", () => {
     expect(threeBtn.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("toggles Reader between Flat Reader and 3D Page-Flip with graceful FlatReader fallback", async () => {
+  it("toggles Reader between Quiet Page and 3D Page-Flip with graceful FlatReader fallback", async () => {
     const full: BookWithPages = {
       book: makeBook(),
       pages: [
@@ -106,6 +112,7 @@ describe("Three.js 3D Shelf & Reader fallbacks", () => {
           layout: "art-top",
           image_file: null,
           image_alt: "",
+          caption: "",
           image_fit: "contain",
           audio_file: null,
         },
@@ -136,5 +143,82 @@ describe("Three.js 3D Shelf & Reader fallbacks", () => {
     expect(flipBtn.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector(".shelf3d-fallback-note")).not.toBeNull();
     expect(host.querySelector(".reader-cover")).not.toBeNull();
+    const quietButtons = Array.from(host.querySelectorAll("button")).filter(
+      (b) => b.textContent?.trim() === "Quiet Page",
+    );
+    expect(quietButtons.length).toBe(1);
+  });
+
+  it("preserves page position when switching between Quiet Page and 3D Page-Flip", async () => {
+    const full: BookWithPages = {
+      book: makeBook(),
+      pages: [
+        {
+          id: "p1",
+          position: 1,
+          text: "Choo choo through the pines.",
+          text_align: "left",
+          font_size: "md",
+          layout: "art-top",
+          image_file: null,
+          image_alt: "",
+          caption: "",
+          image_fit: "contain",
+          audio_file: null,
+        },
+        {
+          id: "p2",
+          position: 2,
+          text: "Over the trestle bridge.",
+          text_align: "left",
+          font_size: "md",
+          layout: "text-only",
+          image_file: null,
+          image_alt: "",
+          caption: "",
+          image_fit: "contain",
+          audio_file: null,
+        },
+      ],
+    };
+    mockedApi.getBook.mockResolvedValue(full);
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = mount(Reader, {
+      target: host,
+      props: { bookId: "book-3d", onBack: vi.fn() },
+    });
+    mounted.push({ app, host });
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.querySelector(".reader-cover")).not.toBeNull();
+    });
+
+    const count = () => host.querySelector(".reader-count")?.textContent?.trim();
+    const nextBtn = () =>
+      host.querySelectorAll(".reader-nav button")[1] as HTMLButtonElement;
+    const modeBtn = (label: string) =>
+      Array.from(host.querySelectorAll(".reader-mode-bar button")).find(
+        (b) => b.textContent?.trim() === label,
+      ) as HTMLButtonElement;
+
+    nextBtn().click();
+    flushSync();
+    expect(count()).toBe("Page 1 of 2");
+
+    // 3D falls back to FlatReader in jsdom, but position must survive the switch.
+    modeBtn("3D Page-Flip").click();
+    flushSync();
+    expect(count()).toBe("Page 1 of 2");
+
+    nextBtn().click();
+    flushSync();
+    expect(count()).toBe("Page 2 of 2");
+
+    modeBtn("Quiet Page").click();
+    flushSync();
+    expect(count()).toBe("Page 2 of 2");
   });
 });

@@ -1,11 +1,22 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ArtTrayItem,
   Book,
   BookWithPages,
+  BundleInspectionReport,
+  IllustrationEstimate,
+  IllustrationSettings,
   NewBookInput,
   OfflineVoice,
   Page,
+  PageNarrationStatus,
+  PdfPreflightReport,
+  PlainManuscriptSplitMode,
+  ReaderPageState,
+  SaveIllustrationSettingsInput,
   SavePageInput,
+  ScenePromptNote,
+  SceneReferenceBoard,
   UpdateBookInput,
 } from "./types";
 
@@ -91,6 +102,46 @@ export async function generatePageTts(
   return invoke<Page>("generate_page_tts", { id, pageId, voice, rate });
 }
 
+export async function getStudioConfig(id: string): Promise<IllustrationSettings> {
+  return invoke<IllustrationSettings>("get_studio_config", { id });
+}
+
+export async function saveStudioConfig(
+  input: SaveIllustrationSettingsInput,
+): Promise<IllustrationSettings> {
+  return invoke<IllustrationSettings>("save_studio_config", { input });
+}
+
+export async function listScenePrompts(id: string): Promise<ScenePromptNote[]> {
+  return invoke<ScenePromptNote[]>("list_scene_prompts", { id });
+}
+
+export async function saveScenePrompt(
+  id: string,
+  pageId: string | null,
+  promptText: string,
+): Promise<ScenePromptNote> {
+  return invoke<ScenePromptNote>("save_scene_prompt", { id, pageId, promptText });
+}
+
+export async function estimateIllustrationJob(
+  id: string,
+  targetCount: number,
+): Promise<IllustrationEstimate> {
+  return invoke<IllustrationEstimate>("estimate_illustration_job", { id, targetCount });
+}
+
+export async function listNarrationStatus(id: string): Promise<PageNarrationStatus[]> {
+  return invoke<PageNarrationStatus[]>("list_narration_status", { id });
+}
+
+export async function reviewSceneReferenceBoard(
+  bookId: string,
+  pageId: string | null,
+): Promise<SceneReferenceBoard> {
+  return invoke<SceneReferenceBoard>("review_scene_reference_board", { bookId, pageId });
+}
+
 export async function addPage(id: string): Promise<BookWithPages> {
   return invoke<BookWithPages>("add_page", { id });
 }
@@ -107,12 +158,60 @@ export async function reorderPage(
   return invoke<BookWithPages>("reorder_page", { id, pageId, direction });
 }
 
+export async function movePage(
+  id: string,
+  pageId: string,
+  targetPosition: number,
+): Promise<BookWithPages> {
+  return invoke<BookWithPages>("move_page", { id, pageId, targetPosition });
+}
+
+export async function pickManuscriptText(): Promise<string | null> {
+  return invoke<string | null>("pick_manuscript_text");
+}
+
+export async function applyManuscriptPages(
+  id: string,
+  pages: string[],
+): Promise<BookWithPages> {
+  return invoke<BookWithPages>("apply_manuscript_pages", { id, pages });
+}
+
+export async function pickArtBatch(id: string): Promise<ArtTrayItem[]> {
+  return invoke<ArtTrayItem[]>("pick_art_batch", { id });
+}
+
+export async function assignArtFromTray(
+  id: string,
+  trayId: string,
+  pageId: string | null,
+): Promise<BookWithPages> {
+  return invoke<BookWithPages>("assign_art_from_tray", { id, trayId, pageId });
+}
+
+export async function clearArtTray(id: string): Promise<void> {
+  return invoke<void>("clear_art_tray", { id });
+}
+
+export async function getReaderState(id: string): Promise<ReaderPageState[]> {
+  return invoke<ReaderPageState[]>("get_reader_state", { id });
+}
+
+export async function saveReaderState(
+  id: string,
+  pageKey: string,
+  noteText: string,
+  inkJson: string,
+): Promise<ReaderPageState> {
+  return invoke<ReaderPageState>("save_reader_state", { id, pageKey, noteText, inkJson });
+}
+
 /** Opens a native Save dialog in Rust; returns the saved filename or null if cancelled. */
 export async function exportPublication(id: string): Promise<string | null> {
   return invoke<string | null>("export_publication", { id });
 }
 
-/** Export a lossless .pagemaster ZIP archive via native Save dialog. */
+/** Export a .pagemaster v2 ZIP backup (book, pages, media & private reader notes/ink; excludes studio config, scene references, artwork catalog provenance & narration revision metadata). */
 export async function exportBackup(id: string): Promise<string | null> {
   return invoke<string | null>("export_backup", { id });
 }
@@ -122,9 +221,17 @@ export async function exportEpub(id: string): Promise<string | null> {
   return invoke<string | null>("export_epub", { id });
 }
 
-/** Export a real 8x8 in PDF book via native Save dialog. */
-export async function exportPdf(id: string): Promise<string | null> {
-  return invoke<string | null>("export_pdf", { id });
+/** Check print-ready PDF text overflow, effective DPI, and margins/bleed before exporting. */
+export async function preflightPdf(
+  id: string,
+  includeBleed = false,
+): Promise<PdfPreflightReport> {
+  return invoke<PdfPreflightReport>("preflight_pdf", { id, includeBleed });
+}
+
+/** Export a print-ready PDF book via native Save dialog. */
+export async function exportPdf(id: string, includeBleed = false): Promise<string | null> {
+  return invoke<string | null>("export_pdf", includeBleed ? { id, includeBleed: true } : { id });
 }
 
 /** Opens a native Open dialog in Rust; returns the imported book or null if cancelled. */
@@ -145,4 +252,39 @@ export async function setDirtyState(isDirty: boolean): Promise<void> {
 /** Clear dirty flag and destroy the window after user confirms discarding changes. */
 export async function confirmClose(): Promise<void> {
   return invoke<void>("confirm_close");
+}
+
+/** Open native picker to preview a local content bundle (read-only; no DB writes). */
+export async function pickAndInspectContentBundle(
+  pickMode: "folder" | "file",
+  plainSplitMode: PlainManuscriptSplitMode | null,
+  pickSeparateMedia: boolean,
+): Promise<BundleInspectionReport | null> {
+  return invoke<BundleInspectionReport | null>("pick_and_inspect_content_bundle", {
+    pickMode,
+    plainSplitMode,
+    pickSeparateMedia,
+  });
+}
+
+/** Commit a previously previewed local content bundle after explicit user confirmation. */
+export async function commitContentBundle(
+  bundleToken: string,
+  expectedBundleSha256: string,
+  confirmed: boolean,
+  allowDuplicate = false,
+  retryCommitted = false,
+): Promise<BookWithPages> {
+  return invoke<BookWithPages>("commit_content_bundle", {
+    bundleToken,
+    expectedBundleSha256,
+    confirmed,
+    allowDuplicate,
+    retryCommitted,
+  });
+}
+
+/** Discard a staged local content bundle preview token. */
+export async function discardContentBundle(bundleToken: string): Promise<void> {
+  return invoke<void>("discard_content_bundle", { bundleToken });
 }

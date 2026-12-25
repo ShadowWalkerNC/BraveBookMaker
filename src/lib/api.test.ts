@@ -2,20 +2,35 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import {
   addPage,
+  applyManuscriptPages,
+  clearArtTray,
+  commitContentBundle,
   confirmClose,
   createBook,
   deleteBook,
   deletePage,
+  discardContentBundle,
   exportBackup,
   exportEpub,
   exportPdf,
+  preflightPdf,
+  getStudioConfig,
+  saveStudioConfig,
+  listScenePrompts,
+  saveScenePrompt,
+  estimateIllustrationJob,
+  listNarrationStatus,
+  reviewSceneReferenceBoard,
   exportPublication,
   generatePageTts,
   getBook,
+  getReaderState,
   importBackup,
   importPublication,
   listBooks,
   listOfflineVoices,
+  pickArtBatch,
+  pickAndInspectContentBundle,
   pickCoverImage,
   pickPageAudio,
   pickPageImage,
@@ -28,6 +43,7 @@ import {
   reorderPage,
   savePage,
   savePageAudioBytes,
+  saveReaderState,
   setDirtyState,
   updateBook,
 } from "./api";
@@ -42,6 +58,57 @@ beforeEach(() => {
 
 describe("api commands", () => {
   it("listBooks calls list_books with no args", async () => {
+    mockedInvoke.mockResolvedValue([]);
+    await listNarrationStatus("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("list_narration_status", { id: "b1" });
+
+    mockedInvoke.mockResolvedValue({ enabled: false, provider: "disabled" });
+    await getStudioConfig("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("get_studio_config", { id: "b1" });
+
+    await saveStudioConfig({
+      id: "b1",
+      enabled: true,
+      provider: "local-deterministic-preview",
+      model: "deterministic-preview-v1",
+      character_sheet: "Red scarf",
+      default_rights: "synthetic-preview-not-for-publication",
+      content_notice: "Private QA",
+    });
+    expect(mockedInvoke).toHaveBeenLastCalledWith("save_studio_config", {
+      input: {
+        id: "b1",
+        enabled: true,
+        provider: "local-deterministic-preview",
+        model: "deterministic-preview-v1",
+        character_sheet: "Red scarf",
+        default_rights: "synthetic-preview-not-for-publication",
+        content_notice: "Private QA",
+      },
+    });
+
+    await saveScenePrompt("b1", "p1", "Warm dusk light");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("save_scene_prompt", {
+      id: "b1",
+      pageId: "p1",
+      promptText: "Warm dusk light",
+    });
+
+    await listScenePrompts("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("list_scene_prompts", { id: "b1" });
+
+    await estimateIllustrationJob("b1", 2);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("estimate_illustration_job", {
+      id: "b1",
+      targetCount: 2,
+    });
+
+    await reviewSceneReferenceBoard("b1", "p1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("review_scene_reference_board", {
+      bookId: "b1",
+      pageId: "p1",
+    });
+
     mockedInvoke.mockResolvedValue([]);
     await listBooks();
     expect(mockedInvoke).toHaveBeenCalledWith("list_books");
@@ -184,9 +251,23 @@ describe("api commands", () => {
     await expect(exportEpub("abc")).resolves.toBe("book.epub");
     expect(mockedInvoke).toHaveBeenLastCalledWith("export_epub", { id: "abc" });
 
+    mockedInvoke.mockResolvedValue({ ok_to_export: true, overflow_errors: [], warnings: [], images: [] });
+    await preflightPdf("abc", true);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("preflight_pdf", {
+      id: "abc",
+      includeBleed: true,
+    });
+
     mockedInvoke.mockResolvedValue("book.pdf");
     await expect(exportPdf("abc")).resolves.toBe("book.pdf");
     expect(mockedInvoke).toHaveBeenLastCalledWith("export_pdf", { id: "abc" });
+
+    mockedInvoke.mockResolvedValue("book-bleed.pdf");
+    await expect(exportPdf("abc", true)).resolves.toBe("book-bleed.pdf");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("export_pdf", {
+      id: "abc",
+      includeBleed: true,
+    });
 
     mockedInvoke.mockResolvedValue("book.pagemaster");
     await expect(exportBackup("abc")).resolves.toBe("book.pagemaster");
@@ -214,5 +295,110 @@ describe("api commands", () => {
     mockedInvoke.mockResolvedValue(undefined);
     await deleteBook("abc");
     expect(mockedInvoke).toHaveBeenCalledWith("delete_book", { id: "abc" });
+  });
+
+  it("manuscript, book-scoped art tray, and reader state commands pass expected args", async () => {
+    mockedInvoke.mockResolvedValue({ book: {}, pages: [] });
+    await applyManuscriptPages("b1", ["One", "Two"]);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("apply_manuscript_pages", {
+      id: "b1",
+      pages: ["One", "Two"],
+    });
+
+    mockedInvoke.mockResolvedValue([]);
+    await listNarrationStatus("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("list_narration_status", { id: "b1" });
+
+    mockedInvoke.mockResolvedValue({ enabled: false, provider: "disabled" });
+    await getStudioConfig("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("get_studio_config", { id: "b1" });
+
+    await saveStudioConfig({
+      id: "b1",
+      enabled: true,
+      provider: "local-deterministic-preview",
+      model: "deterministic-preview-v1",
+      character_sheet: "Red scarf",
+      default_rights: "synthetic-preview-not-for-publication",
+      content_notice: "Private QA",
+    });
+    expect(mockedInvoke).toHaveBeenLastCalledWith("save_studio_config", {
+      input: {
+        id: "b1",
+        enabled: true,
+        provider: "local-deterministic-preview",
+        model: "deterministic-preview-v1",
+        character_sheet: "Red scarf",
+        default_rights: "synthetic-preview-not-for-publication",
+        content_notice: "Private QA",
+      },
+    });
+
+    await saveScenePrompt("b1", "p1", "Warm dusk light");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("save_scene_prompt", {
+      id: "b1",
+      pageId: "p1",
+      promptText: "Warm dusk light",
+    });
+
+    await listScenePrompts("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("list_scene_prompts", { id: "b1" });
+
+    await estimateIllustrationJob("b1", 2);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("estimate_illustration_job", {
+      id: "b1",
+      targetCount: 2,
+    });
+
+    await reviewSceneReferenceBoard("b1", "p1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("review_scene_reference_board", {
+      bookId: "b1",
+      pageId: "p1",
+    });
+
+    mockedInvoke.mockResolvedValue([]);
+    await pickArtBatch("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("pick_art_batch", { id: "b1" });
+
+    mockedInvoke.mockResolvedValue(undefined);
+    await clearArtTray("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("clear_art_tray", { id: "b1" });
+
+    mockedInvoke.mockResolvedValue([]);
+    await getReaderState("b1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("get_reader_state", { id: "b1" });
+
+    mockedInvoke.mockResolvedValue({ page_key: "cover", note_text: "hi", ink_json: "[]", updated_at: "1" });
+    await saveReaderState("b1", "cover", "hi", "[]");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("save_reader_state", {
+      id: "b1",
+      pageKey: "cover",
+      noteText: "hi",
+      inkJson: "[]",
+    });
+
+    mockedInvoke.mockResolvedValue(null);
+    await pickAndInspectContentBundle("folder", "blank-lines", true);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("pick_and_inspect_content_bundle", {
+      pickMode: "folder",
+      plainSplitMode: "blank-lines",
+      pickSeparateMedia: true,
+    });
+
+    mockedInvoke.mockResolvedValue({ book: { id: "b-new" }, pages: [] });
+    await commitContentBundle("tok-1", "sha-1", true, true, false);
+    expect(mockedInvoke).toHaveBeenLastCalledWith("commit_content_bundle", {
+      bundleToken: "tok-1",
+      expectedBundleSha256: "sha-1",
+      confirmed: true,
+      allowDuplicate: true,
+      retryCommitted: false,
+    });
+
+    mockedInvoke.mockResolvedValue(undefined);
+    await discardContentBundle("tok-1");
+    expect(mockedInvoke).toHaveBeenLastCalledWith("discard_content_bundle", {
+      bundleToken: "tok-1",
+    });
   });
 });

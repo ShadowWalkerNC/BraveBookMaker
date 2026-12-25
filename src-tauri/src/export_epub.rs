@@ -11,7 +11,9 @@
 //! - `OEBPS/page-001.xhtml` ...
 
 use crate::db::{Database, ext_for_mime};
-use crate::models::{Book, BookWithPages, DEFAULT_COVER_COLOR, Page, validate_cover_color};
+use crate::models::{
+    Book, BookWithPages, DEFAULT_COVER_COLOR, Page, age_band_label, validate_cover_color,
+};
 use crate::publication;
 use crate::richtext::{Block, RunKind, TextRun, parse_blocks};
 use std::fs::{self, OpenOptions};
@@ -84,7 +86,7 @@ fn render_cover_xhtml(book: &Book, cover_href: Option<&str>) -> String {
 {}\
   <h1 class=\"cover-title\">{}</h1>\n\
   <p class=\"cover-author\">by {}</p>\n\
-  <p class=\"cover-age\">Ages {}</p>\n\
+  <p class=\"cover-age\">{}</p>\n\
 </section>\n\
 </body>\n\
 </html>\n",
@@ -94,7 +96,7 @@ fn render_cover_xhtml(book: &Book, cover_href: Option<&str>) -> String {
         art_block,
         xml_escape(&book.title),
         xml_escape(&book.author),
-        xml_escape(&book.age_band),
+        xml_escape(&age_band_label(&book.age_band)),
     )
 }
 
@@ -129,8 +131,16 @@ fn render_page_xhtml(title: &str, page: &Page, image_href: Option<&str>) -> Stri
             } else {
                 "fit-contain"
             };
+            let caption_html = if page.caption.trim().is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "<figcaption class=\"page-caption\">{}</figcaption>",
+                    xml_escape(page.caption.trim())
+                )
+            };
             body.push_str(&format!(
-                "  <figure class=\"page-art\"><img class=\"{fit_class}\" src=\"{href}\" alt=\"{alt}\" /></figure>\n"
+                "  <figure class=\"page-art\"><img class=\"{fit_class}\" src=\"{href}\" alt=\"{alt}\" />{caption_html}</figure>\n"
             ));
         }
     }
@@ -278,6 +288,30 @@ pub(crate) fn build_epub(db: &Database, source: &BookWithPages) -> Result<Vec<u8
         zip.write_all(cover_xhtml.as_bytes())
             .map_err(|e| format!("Could not write EPUB cover: {e}"))?;
 
+        // Optional dedication page (author metadata only; never private reader notes).
+        if !source.book.dedication.trim().is_empty() {
+            let ded_xhtml = format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\">\n\
+<head><meta charset=\"utf-8\" /><title>{} - Dedication</title><link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\" /></head>\n\
+<body><section class=\"page layout-text-only\"><div class=\"story-text align-center size-md\"><p><em>{}</em></p></div></section></body>\n\
+</html>\n",
+                xml_escape(&source.book.title),
+                xml_escape(source.book.dedication.trim())
+            );
+            zip.start_file("OEBPS/dedication.xhtml", deflated)
+                .map_err(|e| format!("Could not write EPUB dedication: {e}"))?;
+            zip.write_all(ded_xhtml.as_bytes())
+                .map_err(|e| format!("Could not write EPUB dedication: {e}"))?;
+            manifest_items.push(
+                r#"    <item id="dedication" href="dedication.xhtml" media-type="application/xhtml+xml"/>"#
+                    .to_string(),
+            );
+            spine_items.push(r#"    <itemref idref="dedication"/>"#.to_string());
+            nav_items.push(r#"      <li><a href="dedication.xhtml">Dedication</a></li>"#.to_string());
+        }
+
         // Story pages
         for page in &ordered {
             let page_file = format!("page-{:03}.xhtml", page.position);
@@ -320,6 +354,30 @@ pub(crate) fn build_epub(db: &Database, source: &BookWithPages) -> Result<Vec<u8
                 "      <li><a href=\"{page_file}\">Page {}</a></li>",
                 page.position
             ));
+        }
+
+        // Optional credits page (author metadata only; never private reader notes).
+        if !source.book.credits.trim().is_empty() {
+            let cred_xhtml = format!(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+<!DOCTYPE html>\n\
+<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"en\">\n\
+<head><meta charset=\"utf-8\" /><title>{} - Credits</title><link rel=\"stylesheet\" type=\"text/css\" href=\"style.css\" /></head>\n\
+<body><section class=\"page layout-text-only\"><div class=\"story-text align-center size-sm\"><h2>Credits</h2><p>{}</p></div></section></body>\n\
+</html>\n",
+                xml_escape(&source.book.title),
+                xml_escape(source.book.credits.trim())
+            );
+            zip.start_file("OEBPS/credits.xhtml", deflated)
+                .map_err(|e| format!("Could not write EPUB credits: {e}"))?;
+            zip.write_all(cred_xhtml.as_bytes())
+                .map_err(|e| format!("Could not write EPUB credits: {e}"))?;
+            manifest_items.push(
+                r#"    <item id="credits" href="credits.xhtml" media-type="application/xhtml+xml"/>"#
+                    .to_string(),
+            );
+            spine_items.push(r#"    <itemref idref="credits"/>"#.to_string());
+            nav_items.push(r#"      <li><a href="credits.xhtml">Credits</a></li>"#.to_string());
         }
 
         // 4. OEBPS/nav.xhtml
@@ -440,6 +498,8 @@ mod tests {
             trim: crate::models::TRIM_SQUARE_8X8.into(),
             cover_color: "#334b76".into(),
             cover_alt: "Fox and owl cover".into(),
+            dedication: "".into(),
+            credits: "".into(),
         })
         .unwrap();
 
@@ -457,6 +517,7 @@ mod tests {
                 font_size: "lg".into(),
                 layout: PAGE_LAYOUTS[i].into(),
                 image_alt: "Blue square".into(),
+                caption: "".into(),
                 image_fit: if i == 0 { "cover" } else { "contain" }.into(),
             })
             .unwrap();
@@ -529,5 +590,128 @@ mod tests {
             .unwrap();
         assert!(p4.contains("layout-text-only"));
         assert!(!p4.contains("<img"));
+    }
+
+    #[test]
+    fn formats_catalog_and_adult_age_bands_on_epub_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&db::db_path(dir.path())).unwrap();
+
+        let kids = db
+            .create_book(&NewBookInput {
+                title: "Fixture Kids".into(),
+                author: "Jordan".into(),
+                age_band: "7-9".into(),
+                page_count: 4,
+                trim: crate::models::TRIM_SQUARE_8X8.into(),
+            })
+            .unwrap();
+        for p in &kids.pages {
+            db.save_page_text(&kids.book.id, &p.id, &p.text, &format!("Page {} text.", p.position))
+                .unwrap();
+        }
+        let kids_epub = build_epub(&db, &db.get_book(&kids.book.id).unwrap()).unwrap();
+        let mut kids_zip = ZipArchive::new(Cursor::new(kids_epub)).unwrap();
+        let mut kids_cover = String::new();
+        kids_zip
+            .by_name("OEBPS/cover.xhtml")
+            .unwrap()
+            .read_to_string(&mut kids_cover)
+            .unwrap();
+        assert!(kids_cover.contains(r#"<p class="cover-age">Ages 7-9</p>"#));
+
+        let adult = db
+            .create_book(&NewBookInput {
+                title: "Fixture Adult".into(),
+                author: "Jordan".into(),
+                age_band: "Adult".into(),
+                page_count: 4,
+                trim: crate::models::TRIM_TRADE_6X9.into(),
+            })
+            .unwrap();
+        for p in &adult.pages {
+            db.save_page_text(
+                &adult.book.id,
+                &p.id,
+                &p.text,
+                &format!("Page {} text.", p.position),
+            )
+            .unwrap();
+        }
+        let adult_epub = build_epub(&db, &db.get_book(&adult.book.id).unwrap()).unwrap();
+        let mut adult_zip = ZipArchive::new(Cursor::new(adult_epub)).unwrap();
+        let mut adult_cover = String::new();
+        adult_zip
+            .by_name("OEBPS/cover.xhtml")
+            .unwrap()
+            .read_to_string(&mut adult_cover)
+            .unwrap();
+        assert!(adult_cover.contains(r#"<p class="cover-age">Adult</p>"#));
+        assert!(!adult_cover.contains("Ages Adult"));
+    }
+
+    #[test]
+    fn exports_dedication_credits_and_caption_without_private_reader_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&db::db_path(dir.path())).unwrap();
+        let book = db
+            .create_book(&NewBookInput {
+                title: "Gift Book".into(),
+                author: "Jordan".into(),
+                age_band: "4-7".into(),
+                page_count: 4,
+                trim: crate::models::TRIM_SQUARE_8X8.into(),
+            })
+            .unwrap();
+        db.update_book(&UpdateBookInput {
+            id: book.book.id.clone(),
+            title: "Gift Book".into(),
+            author: "Jordan".into(),
+            age_band: "4-7".into(),
+            trim: crate::models::TRIM_SQUARE_8X8.into(),
+            cover_color: "#2a5c4f".into(),
+            cover_alt: "".into(),
+            dedication: "For Grandma May".into(),
+            credits: "Illustrated by Jordan".into(),
+        })
+        .unwrap();
+        let img_path = dir.path().join("art.png");
+        fs::write(&img_path, tiny_png()).unwrap();
+        for (i, p) in book.pages.iter().enumerate() {
+            db.save_page(&SavePageInput {
+                id: book.book.id.clone(),
+                page_id: p.id.clone(),
+                original_text: p.text.clone(),
+                text: format!("Page {} text.", p.position),
+                text_align: "left".into(),
+                font_size: "md".into(),
+                layout: "art-top".into(),
+                image_alt: "Alt description only".into(),
+                caption: if i == 0 { "Visible plate caption".into() } else { "".into() },
+                image_fit: "contain".into(),
+            })
+            .unwrap();
+            if i == 0 || i == 1 {
+                db.set_page_image(&book.book.id, &p.id, &img_path).unwrap();
+            }
+        }
+        db.save_reader_state(&book.book.id, "cover", "SECRET_PRIVATE_NOTE", "[]")
+            .unwrap();
+
+        let epub_bytes = build_epub(&db, &db.get_book(&book.book.id).unwrap()).unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(epub_bytes)).unwrap();
+        let mut ded = String::new();
+        zip.by_name("OEBPS/dedication.xhtml").unwrap().read_to_string(&mut ded).unwrap();
+        assert!(ded.contains("For Grandma May"));
+        let mut cred = String::new();
+        zip.by_name("OEBPS/credits.xhtml").unwrap().read_to_string(&mut cred).unwrap();
+        assert!(cred.contains("Illustrated by Jordan"));
+        let mut p1 = String::new();
+        zip.by_name("OEBPS/page-001.xhtml").unwrap().read_to_string(&mut p1).unwrap();
+        assert!(p1.contains("Visible plate caption"));
+        assert!(!p1.contains("SECRET_PRIVATE_NOTE"));
+        let mut p2 = String::new();
+        zip.by_name("OEBPS/page-002.xhtml").unwrap().read_to_string(&mut p2).unwrap();
+        assert!(!p2.contains("<figcaption"));
     }
 }

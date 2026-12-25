@@ -1,4 +1,9 @@
-//! Lossless `.pagemaster` v2 ZIP archive backup & restore (zero network).
+//! `.pagemaster` v2 ZIP archive backup & restore (zero network).
+//!
+//! Includes book metadata, pages, cover/page images, audio, and private reader
+//! notes/ink. Excludes review sidecar tables (artwork catalog provenance, scene
+//! reference boards, studio provider config, scene prompt notes, and narration
+//! revision metadata) until a versioned sidecar backup format is introduced.
 //!
 //! Archive layout:
 //! - `manifest.json` (`Deflated`, max 4 MiB)
@@ -9,14 +14,15 @@
 //! enforces strict security limits before touching disk or SQLite.
 
 use crate::db::{
-    ArchiveBookImport, ArchivePageImport, Database, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES,
-    MAX_PAGE_TEXT_BYTES, audio_ext_for_mime, ext_for_mime, is_safe_asset_filename,
-    validate_audio_bytes, validate_image_bytes, write_file_atomic,
+    ArchiveBookImport, ArchivePageImport, ArchiveReaderStateImport, Database, MAX_AUDIO_BYTES,
+    MAX_IMAGE_BYTES, MAX_PAGE_TEXT_BYTES, audio_ext_for_mime, ext_for_mime,
+    is_safe_asset_filename, validate_audio_bytes, validate_image_bytes, write_file_atomic,
 };
 use crate::models::{
-    AGE_BANDS, AUTHOR_MAX_CHARS, BookWithPages, PAGE_COUNT_MAX, PAGE_COUNT_MIN, TITLE_MAX_CHARS,
-    validate_cover_alt, validate_cover_color, validate_formatting, validate_image_fit,
-    validate_layout, validate_trim,
+    AGE_BANDS, AUTHOR_MAX_CHARS, BookWithPages, MAX_READER_INK_BYTES, PAGE_COUNT_MAX,
+    PAGE_COUNT_MIN, READER_NOTE_MAX_CHARS, TITLE_MAX_CHARS, validate_caption, validate_cover_alt,
+    validate_cover_color, validate_credits, validate_dedication, validate_formatting,
+    validate_image_fit, validate_layout, validate_trim,
 };
 use crate::publication::{
     self, MAX_PACKAGE_BYTES, MAX_TIMESTAMP_LEN, blank, contains_markup, valid_identifier,
@@ -35,11 +41,26 @@ pub(crate) const MAX_ARCHIVE_BYTES: usize = 150 * 1024 * 1024;
 pub(crate) const MAX_ZIP_ENTRIES: usize = 196;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+struct ArchiveReaderState {
+    page_key: String,
+    #[serde(default)]
+    note_text: String,
+    #[serde(default = "default_ink_json")]
+    ink_json: String,
+}
+
+fn default_ink_json() -> String {
+    "[]".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct ArchiveManifest {
     format: String,
     version: u8,
     book: ArchiveBookMeta,
     pages: Vec<ArchivePageMeta>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reader_state: Vec<ArchiveReaderState>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -52,6 +73,10 @@ struct ArchiveBookMeta {
     cover_color: String,
     cover_image: Option<String>,
     cover_alt: String,
+    #[serde(default)]
+    dedication: String,
+    #[serde(default)]
+    credits: String,
     created_at: String,
     updated_at: String,
 }
@@ -69,6 +94,8 @@ struct ArchivePageMeta {
     layout: String,
     image: Option<String>,
     image_alt: String,
+    #[serde(default)]
+    caption: String,
     #[serde(default = "default_image_fit")]
     image_fit: String,
     #[serde(default)]
@@ -156,10 +183,21 @@ pub(crate) fn encode_backup(db: &Database, source: &BookWithPages) -> Result<Vec
             layout: page.layout.clone(),
             image: page_image_rel,
             image_alt: page.image_alt.clone(),
+            caption: page.caption.clone(),
             image_fit: page.image_fit.clone(),
             audio: page_audio_rel,
         });
     }
+
+    let reader_state = db
+        .list_reader_state(&book.id)?
+        .into_iter()
+        .map(|s| ArchiveReaderState {
+            page_key: s.page_key,
+            note_text: s.note_text,
+            ink_json: s.ink_json,
+        })
+        .collect();
 
     let manifest = ArchiveManifest {
         format: ARCHIVE_FORMAT_ID.to_string(),
@@ -173,10 +211,13 @@ pub(crate) fn encode_backup(db: &Database, source: &BookWithPages) -> Result<Vec
             cover_color: book.cover_color.clone(),
             cover_image: cover_image_rel,
             cover_alt: book.cover_alt.clone(),
+            dedication: book.dedication.clone(),
+            credits: book.credits.clone(),
             created_at: book.created_at.clone(),
             updated_at: book.updated_at.clone(),
         },
         pages: page_metas,
+        reader_state,
     };
 
     let mut manifest_bytes = serde_json::to_vec_pretty(&manifest)
@@ -506,6 +547,8 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
     validate_trim(&manifest.book.trim)?;
     let normalized_color = validate_cover_color(&manifest.book.cover_color)?;
     validate_cover_alt(&manifest.book.cover_alt)?;
+    validate_dedication(&manifest.book.dedication)?;
+    validate_credits(&manifest.book.credits)?;
 
     let page_count = i64::try_from(manifest.pages.len()).unwrap_or(i64::MAX);
     if !(PAGE_COUNT_MIN..=PAGE_COUNT_MAX).contains(&page_count) {
@@ -554,6 +597,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
         }
         validate_formatting(&page.text_align, &page.font_size, &page.image_alt)
             .map_err(|e| format!("Page {number}: {e}"))?;
+        validate_caption(&page.caption).map_err(|e| format!("Page {number}: {e}"))?;
         validate_layout(&page.layout).map_err(|e| format!("Page {number}: {e}"))?;
         validate_image_fit(&page.image_fit).map_err(|e| format!("Page {number}: {e}"))?;
 
@@ -600,6 +644,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
             font_size: page.font_size.clone(),
             layout: page.layout.clone(),
             image_alt: page.image_alt.clone(),
+            caption: page.caption.clone(),
             image_fit: page.image_fit.clone(),
             image: page_image_data,
             audio: page_audio_data,
@@ -614,6 +659,29 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
         }
     }
 
+    let mut imported_reader_state = Vec::with_capacity(manifest.reader_state.len());
+    for rs in manifest.reader_state {
+        if rs.page_key != "cover" && !seen_page_ids.contains(rs.page_key.as_str()) {
+            continue;
+        }
+        if rs.note_text.chars().count() > READER_NOTE_MAX_CHARS {
+            return Err("Backup private reader note exceeds the 4000-character limit.".into());
+        }
+        if rs.ink_json.len() > MAX_READER_INK_BYTES {
+            return Err("Backup private reader ink exceeds the 256 KiB per-page limit.".into());
+        }
+        let parsed: serde_json::Value = serde_json::from_str(&rs.ink_json)
+            .map_err(|_| "Backup private reader ink must be valid JSON.".to_string())?;
+        if !parsed.is_array() {
+            return Err("Backup private reader ink must be a JSON array.".into());
+        }
+        imported_reader_state.push(ArchiveReaderStateImport {
+            page_key: rs.page_key,
+            note_text: rs.note_text,
+            ink_json: rs.ink_json,
+        });
+    }
+
     let import = ArchiveBookImport {
         id: manifest.book.id,
         title: manifest.book.title,
@@ -622,10 +690,13 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
         trim: manifest.book.trim,
         cover_color: normalized_color,
         cover_alt: manifest.book.cover_alt,
+        dedication: manifest.book.dedication,
+        credits: manifest.book.credits,
         created_at: manifest.book.created_at,
         updated_at: manifest.book.updated_at,
         cover_image: cover_image_data,
         pages: imported_pages,
+        reader_state: imported_reader_state,
     };
 
     db.import_archive_book(&import)
@@ -687,6 +758,8 @@ mod tests {
                 cover_color: "#2a5c4f".into(),
                 cover_image: cover_image.map(str::to_string),
                 cover_alt: "Cover art".into(),
+                dedication: String::new(),
+                credits: String::new(),
                 created_at: "100".into(),
                 updated_at: "200".into(),
             },
@@ -699,6 +772,7 @@ mod tests {
                     layout: "art-top".into(),
                     image: p1_image.map(str::to_string),
                     image_alt: "Art 1".into(),
+                    caption: String::new(),
                     image_fit: "contain".into(),
                     audio: None,
                 },
@@ -710,6 +784,7 @@ mod tests {
                     layout: "side-by-side".into(),
                     image: None,
                     image_alt: "".into(),
+                    caption: String::new(),
                     image_fit: "contain".into(),
                     audio: None,
                 },
@@ -721,6 +796,7 @@ mod tests {
                     layout: "full-bleed".into(),
                     image: None,
                     image_alt: "".into(),
+                    caption: String::new(),
                     image_fit: "contain".into(),
                     audio: None,
                 },
@@ -732,10 +808,12 @@ mod tests {
                     layout: "text-only".into(),
                     image: None,
                     image_alt: "".into(),
+                    caption: String::new(),
                     image_fit: "contain".into(),
                     audio: None,
                 },
             ],
+            reader_state: Vec::new(),
         };
         serde_json::to_vec(&m).unwrap()
     }
@@ -763,6 +841,8 @@ mod tests {
             trim: TRIM_TRADE_6X9.into(),
             cover_color: "#334b76".into(),
             cover_alt: "A fox holding a glowing lantern".into(),
+            dedication: "".into(),
+            credits: "".into(),
         })
         .unwrap();
 
@@ -797,6 +877,7 @@ mod tests {
                 font_size: if i == 2 { "lg" } else { "md" }.into(),
                 layout: PAGE_LAYOUTS[i].into(),
                 image_alt: format!("Alt {}", i + 1),
+                caption: "".into(),
                 image_fit: if i == 1 { "cover" } else { "contain" }.into(),
             })
             .unwrap();
@@ -1077,5 +1158,152 @@ mod tests {
 
         let err2 = import_backup_from_bytes(&db, &multidisk_z64).unwrap_err();
         assert!(err2.contains("Multi-disk"), "unexpected error: {err2}");
+    }
+
+    #[test]
+    fn round_trips_catalog_age_bands_and_rejects_en_dash_in_backup_zip() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&db::db_path(dir.path())).unwrap();
+
+        for band in ["7-9", "Adult"] {
+            let created = db
+                .create_book(&NewBookInput {
+                    title: format!("Age {band}"),
+                    author: "Jordan".into(),
+                    age_band: band.into(),
+                    page_count: 4,
+                    trim: TRIM_SQUARE_8X8.into(),
+                })
+                .unwrap();
+            for page in &created.pages {
+                db.save_page_text(
+                    &created.book.id,
+                    &page.id,
+                    &page.text,
+                    &format!("Page {} fixture text.", page.position),
+                )
+                .unwrap();
+            }
+            let zip_bytes = encode_backup(&db, &db.get_book(&created.book.id).unwrap()).unwrap();
+            let imported = import_backup_from_bytes(&db, &zip_bytes).unwrap();
+            assert_eq!(imported.book.age_band, band);
+        }
+
+        let bad_manifest = serde_json::json!({
+            "format": "pagemaster-archive",
+            "version": 2,
+            "book": {
+                "id": "bad-age-book",
+                "title": "Bad Age",
+                "author": "Jordan",
+                "age_band": "7\u{2013}9",
+                "trim": "square-8x8",
+                "cover_color": "#8c3f1d",
+                "cover_image": null,
+                "cover_alt": "",
+                "created_at": "1",
+                "updated_at": "1"
+            },
+            "pages": [
+                { "id": "p1", "text": "One", "text_align": "left", "font_size": "md", "layout": "art-top", "image": null, "image_alt": "", "image_fit": "contain", "audio": null },
+                { "id": "p2", "text": "Two", "text_align": "left", "font_size": "md", "layout": "art-top", "image": null, "image_alt": "", "image_fit": "contain", "audio": null },
+                { "id": "p3", "text": "Three", "text_align": "left", "font_size": "md", "layout": "art-top", "image": null, "image_alt": "", "image_fit": "contain", "audio": null },
+                { "id": "p4", "text": "Four", "text_align": "left", "font_size": "md", "layout": "art-top", "image": null, "image_alt": "", "image_fit": "contain", "audio": null }
+            ]
+        });
+        let bad_zip = build_custom_zip(vec![(
+            "manifest.json",
+            serde_json::to_vec(&bad_manifest).unwrap(),
+        )]);
+        let err = import_backup_from_bytes(&db, &bad_zip).unwrap_err();
+        assert!(err.contains("Age band"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn imports_old_v2_archive_and_round_trips_v4_metadata_and_reader_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&db::db_path(dir.path())).unwrap();
+
+        // 1. Old v2 archive without dedication/credits/caption/reader_state imports cleanly (old-to-new).
+        let old_manifest = serde_json::json!({
+            "format": "pagemaster-archive",
+            "version": 2,
+            "book": {
+                "id": "old-v2-book",
+                "title": "Legacy Archive",
+                "author": "Jordan",
+                "age_band": "7-9",
+                "trim": "square-8x8",
+                "cover_color": "#8c3f1d",
+                "cover_image": null,
+                "cover_alt": "",
+                "created_at": "1",
+                "updated_at": "1"
+            },
+            "pages": [
+                { "id": "old-p1", "text": "One.", "text_align": "left", "font_size": "md", "layout": "art-top", "image": null, "image_alt": "Alt only", "image_fit": "contain" },
+                { "id": "old-p2", "text": "Two.", "text_align": "left", "font_size": "md", "layout": "art-top", "image": null, "image_alt": "", "image_fit": "contain" },
+                { "id": "old-p3", "text": "Three.", "text_align": "left", "font_size": "md", "layout": "art-top", "image": null, "image_alt": "", "image_fit": "contain" },
+                { "id": "old-p4", "text": "Four.", "text_align": "left", "font_size": "md", "layout": "art-top", "image": null, "image_alt": "", "image_fit": "contain" }
+            ]
+        });
+        let old_zip = build_custom_zip(vec![(
+            "manifest.json",
+            serde_json::to_vec(&old_manifest).unwrap(),
+        )]);
+        let imported_old = import_backup_from_bytes(&db, &old_zip).unwrap();
+        assert_eq!(imported_old.book.age_band, "7-9");
+        assert_eq!(imported_old.book.dedication, "");
+        assert_eq!(imported_old.book.credits, "");
+        assert_eq!(imported_old.pages[0].caption, "");
+        assert_eq!(imported_old.pages[0].image_alt, "Alt only");
+
+        // 2. Round-trip dedication/credits/caption + reader_state including collision-safe UUID remap.
+        let bid = imported_old.book.id.clone();
+        db.update_book(&UpdateBookInput {
+            id: bid.clone(),
+            title: "Legacy Archive".into(),
+            author: "Jordan".into(),
+            age_band: "7-9".into(),
+            trim: TRIM_SQUARE_8X8.into(),
+            cover_color: "#8c3f1d".into(),
+            cover_alt: "".into(),
+            dedication: "For Hannah".into(),
+            credits: "Art by Jordan".into(),
+        })
+        .unwrap();
+        db.save_page(&SavePageInput {
+            id: bid.clone(),
+            page_id: imported_old.pages[0].id.clone(),
+            original_text: imported_old.pages[0].text.clone(),
+            text: "One.".into(),
+            text_align: "left".into(),
+            font_size: "md".into(),
+            layout: "art-top".into(),
+            image_alt: "Alt only".into(),
+            caption: "Morning lantern".into(),
+            image_fit: "contain".into(),
+        })
+        .unwrap();
+        db.save_reader_state(&bid, "cover", "Cover note", "[]").unwrap();
+        db.save_reader_state(
+            &bid,
+            &imported_old.pages[0].id,
+            "Page 1 note",
+            r#"[{"points":[{"x":0.2,"y":0.3}]}]"#,
+        )
+        .unwrap();
+
+        let zip_bytes = encode_backup(&db, &db.get_book(&bid).unwrap()).unwrap();
+        // Re-import WITHOUT deleting original -> forces UUID collision remapping.
+        let copy = import_backup_from_bytes(&db, &zip_bytes).unwrap();
+        assert_ne!(copy.book.id, bid);
+        assert_eq!(copy.book.dedication, "For Hannah");
+        assert_eq!(copy.book.credits, "Art by Jordan");
+        assert_eq!(copy.pages[0].caption, "Morning lantern");
+        let copy_states = db.list_reader_state(&copy.book.id).unwrap();
+        assert_eq!(copy_states.len(), 2);
+        assert!(copy_states.iter().any(|s| s.page_key == "cover" && s.note_text == "Cover note"));
+        assert!(copy_states.iter().any(|s| s.page_key == copy.pages[0].id && s.note_text == "Page 1 note"));
     }
 }

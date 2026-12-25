@@ -1,8 +1,10 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import * as THREE from "three";
   import { readCoverImage, readPageAudio, readPageImage } from "../api";
-  import { parseStoryBlocks } from "../richtext";
-  import type { Publication, PublicationPage } from "../types";
+  import { flipLeafFor, spreadFor, type SpreadLeaf } from "../pageSpread";
+  import { canvasPageLines, canvasPreviewIssue, wrapCanvasLines, loadExpectedArtwork, type TextMeasurer } from "../readerCanvasLayout";
+  import { ageBandLabel, type Publication, type PublicationPage } from "../types";
   import { isWebGLAvailable, prefersReducedMotion } from "../webgl";
   import FlatReader from "./FlatReader.svelte";
 
@@ -11,11 +13,26 @@
     onBack: () => void;
     onEdit?: () => void;
     onSwitchFlat?: () => void;
+    /** Page to open on (cover = 0); lets the parent preserve position across reader modes. */
+    initialIndex?: number;
+    onIndexChange?: (index: number) => void;
   }
 
-  let { publication, onBack, onEdit, onSwitchFlat }: Props = $props();
+  let { publication, onBack, onEdit, onSwitchFlat, initialIndex = 0, onIndexChange }: Props = $props();
 
-  let index = $state(0);
+  function clampIndex(i: number): number {
+    return Math.min(Math.max(0, i), publication.pages.length);
+  }
+
+  // initialIndex is intentionally initial-only: later turns report via onIndexChange.
+  let index = $state(untrack(() => clampIndex(initialIndex)));
+
+  function setIndex(nextIdx: number) {
+    const clamped = clampIndex(nextIdx);
+    if (clamped === index) return;
+    index = clamped;
+    onIndexChange?.(clamped);
+  }
   let hostEl = $state<HTMLDivElement | null>(null);
   let webglFailed = $state(false);
   let audioUri = $state<string | null>(null);
@@ -25,49 +42,71 @@
   let pendingAutoPlay = false;
 
   const reducedMotion = prefersReducedMotion();
-  const canUse3D = $derived(!reducedMotion && !webglFailed && isWebGLAvailable());
+  let renderFidelityFailed = $state(false);
+  let artFidelityFailed = $state(false);
+  let artReady = $state(false);
+  function canvasMeasure(ctx: CanvasRenderingContext2D): TextMeasurer {
+    return (font, text) => { ctx.font = font; return ctx.measureText(text).width; };
+  }
+  let fidelityIssue = $derived.by(() => {
+    if (artFidelityFailed) return "Declared artwork could not be loaded completely for 3D.";
+    if (renderFidelityFailed) return "The page cannot be drawn completely.";
+    if (reducedMotion || webglFailed || !isWebGLAvailable()) return null;
+    const ctx = document.createElement("canvas").getContext("2d");
+    return ctx ? canvasPreviewIssue(publication, canvasMeasure(ctx)) : "The canvas cannot measure page text.";
+  });
+  const canUse3D = $derived(!reducedMotion && !webglFailed && !fidelityIssue && isWebGLAvailable());
 
   let pageCount = $derived(publication.pages.length);
   let isCover = $derived(index === 0);
   let current = $derived(index > 0 ? (publication.pages[index - 1] ?? null) : null);
 
-  let coverUri = $state<string | null>(null);
-  let pageUris = $state<Record<string, string>>({});
+  let decodedArt = $state<Record<string, HTMLImageElement>>({});
 
-  // Preload cover & story illustrations as local data URIs for crisp 3D canvas textures.
+  function decodeImage(uri: string): Promise<HTMLImageElement> {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      const timer = setTimeout(() => fail(), 15000);
+      function cleanup() {
+        clearTimeout(timer);
+        image.onload = null;
+        image.onerror = null;
+      }
+      function fail() { cleanup(); reject(new Error("Declared artwork decode failed.")); }
+      image.onerror = fail;
+      image.onload = () => {
+        cleanup();
+        if (!image.naturalWidth || !image.naturalHeight) {
+          reject(new Error("Declared artwork has invalid dimensions."));
+          return;
+        }
+        resolve(image);
+      };
+      image.src = uri;
+    });
+  }
+
+  // Do not display a partial 3D book while declared art is still loading.
   $effect(() => {
+    if (!canUse3D) return;
     const pub = publication;
     let active = true;
-    if (pub.cover_image) {
-      readCoverImage(pub.id)
-        .then((u) => {
-          if (active) coverUri = u;
-        })
-        .catch(() => {});
-    } else {
-      coverUri = null;
-    }
-    const withArt = pub.pages.filter((p) => p.image_file && p.layout !== "text-only");
-    Promise.all(
-      withArt.map(async (p) => {
-        try {
-          const u = await readPageImage(pub.id, p.id);
-          return u ? ([p.id, u] as const) : null;
-        } catch {
-          return null;
-        }
-      }),
-    ).then((pairs) => {
-      if (!active) return;
-      const map: Record<string, string> = {};
-      for (const pair of pairs) {
-        if (pair) map[pair[0]] = pair[1];
+    artReady = false;
+    const requests: { key: string; read: () => Promise<string | null> }[] = [];
+    if (pub.cover_image) requests.push({ key: "cover:", read: () => readCoverImage(pub.id) });
+    for (const page of pub.pages) {
+      if (page.image_file && page.layout !== "text-only") {
+        requests.push({ key: `page:${page.id}`, read: () => readPageImage(pub.id, page.id) });
       }
-      pageUris = map;
-    });
-    return () => {
-      active = false;
-    };
+    }
+    loadExpectedArtwork(requests, decodeImage, () => active)
+      .then((images) => {
+        if (!active) return;
+        decodedArt = images;
+        artReady = true;
+      })
+      .catch(() => { if (active) artFidelityFailed = true; });
+    return () => { active = false; };
   });
 
   // Load narration audio for current page
@@ -106,23 +145,6 @@
     };
   });
 
-  function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxW: number): string[] {
-    const words = text.split(/\s+/).filter(Boolean);
-    const lines: string[] = [];
-    let cur = "";
-    for (const w of words) {
-      const next = cur ? `${cur} ${w}` : w;
-      if (ctx.measureText(next).width <= maxW) {
-        cur = next;
-      } else {
-        if (cur) lines.push(cur);
-        cur = w;
-      }
-    }
-    if (cur) lines.push(cur);
-    return lines;
-  }
-
   function drawCoverCanvas(pub: Publication, img?: HTMLImageElement): HTMLCanvasElement {
     const c = document.createElement("canvas");
     c.width = 640;
@@ -131,12 +153,11 @@
     ctx.fillStyle = pub.cover_color || "#8c3f1d";
     ctx.fillRect(0, 0, 640, 800);
     if (img) {
-      const scale = Math.max(640 / img.width, 800 / img.height);
+      // Keep the original cover completely visible; metadata uses its own area.
+      const scale = Math.min(640 / img.width, 580 / img.height);
       const dw = img.width * scale;
       const dh = img.height * scale;
-      ctx.drawImage(img, (640 - dw) / 2, (800 - dh) / 2, dw, dh);
-      ctx.fillStyle = "rgba(24,18,12,0.58)";
-      ctx.fillRect(0, 600, 640, 200);
+      ctx.drawImage(img, (640 - dw) / 2, (580 - dh) / 2, dw, dh);
     } else {
       ctx.fillStyle = "rgba(255,253,248,0.4)";
       ctx.fillRect(96, 92, 448, 10);
@@ -144,11 +165,13 @@
     }
     ctx.fillStyle = "#fffdf8";
     ctx.textAlign = "center";
-    ctx.font = "bold 54px Georgia, serif";
-    const lines = wrapLines(ctx, pub.title, 520).slice(0, 3);
-    const y0 = img ? 672 : 340;
-    lines.forEach((l, i) => ctx.fillText(l, 320, y0 + i * 62));
-    ctx.font = "600 30px system-ui, sans-serif";
+    const titleFont = "bold 42px Georgia, serif";
+    const lines = wrapCanvasLines(canvasMeasure(ctx), titleFont, pub.title, 520);
+    if (!lines || lines.length > 2) { renderFidelityFailed = true; return c; }
+    ctx.font = titleFont;
+    const y0 = img ? 640 : 340;
+    lines.forEach((l, i) => ctx.fillText(l, 320, y0 + i * 50));
+    ctx.font = "600 26px system-ui, sans-serif";
     ctx.fillStyle = "rgba(255,253,248,0.9)";
     ctx.fillText(`by ${pub.author}`, 320, img ? 765 : 550);
     return c;
@@ -168,8 +191,8 @@
       return c;
     }
 
-    let textTop = 86;
-    if (img && page.layout !== "text-only") {
+    const hasArt = !!img && page.layout !== "text-only";
+    if (img && hasArt) {
       const boxW = 544;
       const boxH = 380;
       const bx = 48;
@@ -188,25 +211,15 @@
       ctx.clip();
       ctx.drawImage(img, bx + (boxW - dw) / 2, by + (boxH - dh) / 2, dw, dh);
       ctx.restore();
-      textTop = 472;
     }
-
-    const blocks = parseStoryBlocks(page.text);
-    const fontSize = page.font_size === "lg" ? 34 : page.font_size === "sm" ? 24 : 28;
+    const lines = canvasPageLines(page, canvasMeasure(ctx), hasArt);
+    if (lines === null) { renderFidelityFailed = true; return c; }
     ctx.fillStyle = "#261d15";
     ctx.textAlign = page.text_align === "center" ? "center" : page.text_align === "right" ? "right" : "left";
     const xAnchor = page.text_align === "center" ? 320 : page.text_align === "right" ? 588 : 52;
-    let y = textTop;
-    for (const block of blocks) {
-      const plain = block.runs.map((r) => r.text).join("");
-      ctx.font = block.type === "heading" ? `bold ${fontSize + 8}px Georgia, serif` : `${fontSize}px Georgia, serif`;
-      const lines = wrapLines(ctx, plain, 536);
-      for (const line of lines) {
-        if (y > 720) break;
-        ctx.fillText(line, xAnchor, y);
-        y += fontSize * 1.45;
-      }
-      y += fontSize * 0.45;
+    for (const line of lines) {
+      ctx.font = line.font;
+      ctx.fillText(line.text, xAnchor, line.y);
     }
 
     ctx.textAlign = "center";
@@ -219,11 +232,10 @@
   let triggerFlip: ((dir: "next" | "prev") => void) | null = null;
 
   $effect(() => {
-    if (!canUse3D || !hostEl) return;
+    if (!canUse3D || !artReady || !hostEl) return;
     const container = hostEl;
     const pub = publication;
-    const cUri = coverUri;
-    const pUris = pageUris;
+    const loadedImgs = decodedArt;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -284,17 +296,16 @@
     pivot.visible = false;
     scene.add(pivot);
 
-    const loadedImgs: Record<string, HTMLImageElement> = {};
     const texCache: THREE.CanvasTexture[] = [];
     let disposed = false;
 
     function textureForPageIdx(pageIdx: number): THREE.CanvasTexture {
       let canvas: HTMLCanvasElement;
       if (pageIdx <= 0) {
-        canvas = drawCoverCanvas(pub, loadedImgs["__cover"]);
+        canvas = drawCoverCanvas(pub, loadedImgs["cover:"]);
       } else {
         const p = pub.pages[pageIdx - 1] ?? null;
-        canvas = drawPageCanvas(p, pageIdx, p ? loadedImgs[p.id] : undefined);
+        canvas = drawPageCanvas(p, pageIdx, p ? loadedImgs[`page:${p.id}`] : undefined);
       }
       const tex = new THREE.CanvasTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
@@ -302,42 +313,25 @@
       return tex;
     }
 
+    function blankTexture(): THREE.CanvasTexture {
+      const bt = new THREE.CanvasTexture(drawPageCanvas(null, 0));
+      bt.colorSpace = THREE.SRGBColorSpace;
+      texCache.push(bt);
+      return bt;
+    }
+
+    function textureForLeaf(leaf: SpreadLeaf): THREE.CanvasTexture {
+      if (leaf.kind === "blank") return blankTexture();
+      return textureForPageIdx(leaf.kind === "cover" ? 0 : leaf.page);
+    }
+
+    // Cover is its own spread (see pageSpread.ts): it never sits beside page 1.
     function refreshSpread() {
-      const idx = index;
-      const rightTex = textureForPageIdx(idx);
-      rightMat.map = rightTex;
+      const spread = spreadFor(index);
+      rightMat.map = textureForLeaf(spread.right);
       rightMat.needsUpdate = true;
-
-      if (idx > 0) {
-        const leftTex = textureForPageIdx(idx - 1);
-        leftMat.map = leftTex;
-      } else {
-        const blank = drawPageCanvas(null, 0);
-        const bt = new THREE.CanvasTexture(blank);
-        bt.colorSpace = THREE.SRGBColorSpace;
-        texCache.push(bt);
-        leftMat.map = bt;
-      }
+      leftMat.map = textureForLeaf(spread.left);
       leftMat.needsUpdate = true;
-    }
-
-    if (cUri) {
-      const img = new Image();
-      img.onload = () => {
-        if (disposed) return;
-        loadedImgs["__cover"] = img;
-        refreshSpread();
-      };
-      img.src = cUri;
-    }
-    for (const [pid, uri] of Object.entries(pUris)) {
-      const img = new Image();
-      img.onload = () => {
-        if (disposed) return;
-        loadedImgs[pid] = img;
-        refreshSpread();
-      };
-      img.src = uri;
     }
 
     let flipping = false;
@@ -351,13 +345,50 @@
       flipping = true;
       flipStart = performance.now();
       pivot.visible = true;
-      const frontTex = textureForPageIdx(dir === "next" ? index : Math.min(pub.pages.length, index + 1));
-      const backTex = textureForPageIdx(dir === "next" ? Math.min(pub.pages.length, index + 1) : index);
-      leafFrontMat.map = frontTex;
+      // The leaf is the page being turned (see pageSpread.ts).
+      const leaf = flipLeafFor(index, dir);
+      leafFrontMat.map = textureForLeaf(leaf.front);
       leafFrontMat.needsUpdate = true;
-      leafBackMat.map = backTex;
+      leafBackMat.map = textureForLeaf(leaf.back);
       leafBackMat.needsUpdate = true;
     };
+
+    // Click/drag page turns: click right side = next, left side = previous;
+    // a horizontal drag past the threshold turns in the drag direction.
+    const DRAG_THRESHOLD_PX = 40;
+    let pressX: number | null = null;
+    let pressY: number | null = null;
+
+    function onCanvasPointerDown(e: PointerEvent) {
+      pressX = e.clientX;
+      pressY = e.clientY;
+    }
+
+    function onCanvasPointerUp(e: PointerEvent) {
+      if (pressX === null || pressY === null) return;
+      const dx = e.clientX - pressX;
+      const dy = e.clientY - pressY;
+      pressX = null;
+      pressY = null;
+      if (Math.abs(dx) >= DRAG_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        if (dx < 0) next();
+        else prev();
+        return;
+      }
+      if (Math.hypot(dx, dy) > 12) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (e.clientX - rect.left >= rect.width / 2) next();
+      else prev();
+    }
+
+    function onCanvasPointerCancel() {
+      pressX = null;
+      pressY = null;
+    }
+
+    renderer.domElement.addEventListener("pointerdown", onCanvasPointerDown);
+    renderer.domElement.addEventListener("pointerup", onCanvasPointerUp);
+    renderer.domElement.addEventListener("pointercancel", onCanvasPointerCancel);
 
     refreshSpread();
 
@@ -400,6 +431,9 @@
       triggerFlip = null;
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      renderer.domElement.removeEventListener("pointerdown", onCanvasPointerDown);
+      renderer.domElement.removeEventListener("pointerup", onCanvasPointerUp);
+      renderer.domElement.removeEventListener("pointercancel", onCanvasPointerCancel);
       for (const tex of texCache) tex.dispose();
       pageGeo.dispose();
       leftMat.dispose();
@@ -425,7 +459,7 @@
     if (index > 0) {
       stopAudio();
       triggerFlip?.("prev");
-      index -= 1;
+      setIndex(index - 1);
     }
   }
 
@@ -433,7 +467,7 @@
     if (index < pageCount) {
       stopAudio();
       triggerFlip?.("next");
-      index += 1;
+      setIndex(index + 1);
     }
   }
 
@@ -451,12 +485,12 @@
     if (autoAdvance && index < pageCount) {
       pendingAutoPlay = true;
       triggerFlip?.("next");
-      index += 1;
+      setIndex(index + 1);
     }
   }
 
   function handleKeydown(event: KeyboardEvent) {
-    if (event.defaultPrevented) return;
+    if (!canUse3D || event.defaultPrevented) return;
     if (event.key === "Escape") {
       stopAudio();
       onBack();
@@ -470,12 +504,23 @@
 {#if !canUse3D}
   <p class="shelf3d-fallback-note" role="status">
     {#if reducedMotion}
-      Showing Flat Reader because reduced motion is enabled.
+      Showing Quiet Page because reduced motion is enabled.
+    {:else if fidelityIssue}
+      {fidelityIssue} Showing the complete accessible Quiet Page instead.
     {:else}
-      3D WebGL is unavailable on this display; showing the accessible Flat Reader.
+      3D WebGL is unavailable on this display; showing the accessible Quiet Page.
     {/if}
   </p>
-  <FlatReader {publication} {onBack} {onEdit} />
+  <FlatReader
+    {publication}
+    {onBack}
+    {onEdit}
+    initialIndex={index}
+    onIndexChange={(i) => {
+      index = i;
+      onIndexChange?.(i);
+    }}
+  />
 {:else}
   <div class="toolbar">
     <button type="button" class="btn btn-secondary" onclick={() => { stopAudio(); onBack(); }}>
@@ -483,11 +528,6 @@
     </button>
     <h2>{publication.title}</h2>
     <div class="form-actions">
-      {#if onSwitchFlat}
-        <button type="button" class="btn btn-secondary" onclick={() => { stopAudio(); onSwitchFlat?.(); }}>
-          Flat Reader
-        </button>
-      {/if}
       {#if onEdit}
         <button type="button" class="btn btn-secondary" onclick={() => { stopAudio(); onEdit?.(); }}>
           Open Builder
@@ -496,9 +536,31 @@
     </div>
   </div>
 
-  <p class="byline">by {publication.author} &middot; Ages {publication.age_band}</p>
+  <p class="byline">by {publication.author} &middot; {ageBandLabel(publication.age_band)}</p>
 
-  <div class="reader3d-stage" bind:this={hostEl}></div>
+  <nav class="reader-nav" aria-label="Reader pages">
+    <button type="button" class="btn btn-secondary" onclick={prev} disabled={index === 0}>
+      &larr; Previous
+    </button>
+    <span class="reader-count" role="status" aria-live="polite">
+      {index === 0 ? "Cover" : `Page ${index} of ${pageCount}`}
+    </span>
+    <button type="button" class="btn btn-secondary" onclick={next} disabled={index === pageCount}>
+      Next &rarr;
+    </button>
+  </nav>
+
+  {#if artReady}
+    <div class="reader3d-frame">
+      <div class="reader3d-stage" bind:this={hostEl}></div>
+      <p class="reader3d-hint" role="note">Click or drag to turn the page</p>
+    </div>
+  {:else}
+    <p role="status">Checking the book's original artwork before showing 3D&hellip;</p>
+    {#if onSwitchFlat}
+      <button type="button" class="btn btn-secondary" onclick={onSwitchFlat}>Read Quiet Page now</button>
+    {/if}
+  {/if}
 
   {#if !isCover && audioUri}
     <div class="reader-audio-bar" role="region" aria-label="Read-aloud narration">
@@ -525,16 +587,4 @@
       </button>
     </div>
   {/if}
-
-  <nav class="reader-nav" aria-label="Reader pages">
-    <button type="button" class="btn btn-secondary" onclick={prev} disabled={index === 0}>
-      &larr; Previous
-    </button>
-    <span class="reader-count" role="status" aria-live="polite">
-      {index === 0 ? "Cover" : `Page ${index} of ${pageCount}`}
-    </span>
-    <button type="button" class="btn btn-secondary" onclick={next} disabled={index === pageCount}>
-      Next &rarr;
-    </button>
-  </nav>
 {/if}

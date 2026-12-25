@@ -16,11 +16,14 @@
   let loaded = $state<BookWithPages | null>(null);
   let error = $state<string | null>(null);
   let readerMode = $state<"flat" | "3d">("flat");
+  // Shared page position so switching Flat <-> 3D never resets to the cover.
+  let pageIndex = $state(0);
 
   $effect(() => {
     let active = true;
     loaded = null;
     error = null;
+    pageIndex = 0;
     getBook(bookId)
       .then((result) => {
         if (active) loaded = result;
@@ -57,13 +60,14 @@
       aria-pressed={readerMode === "flat"}
       onclick={() => (readerMode = "flat")}
     >
-      Flat Reader
+      Quiet Page
     </button>
     <button
       type="button"
       class="btn btn-secondary btn-compact"
       class:is-pressed={readerMode === "3d"}
       aria-pressed={readerMode === "3d"}
+      title="Optional 3D page-flip preview"
       onclick={() => (readerMode = "3d")}
     >
       3D Page-Flip
@@ -75,8 +79,16 @@
       {onBack}
       onEdit={canEdit ? onEdit : undefined}
       onSwitchFlat={() => (readerMode = "flat")}
+      initialIndex={pageIndex}
+      onIndexChange={(i) => (pageIndex = i)}
     />
   {:else}
-    <FlatReader {publication} {onBack} onEdit={canEdit ? onEdit : undefined} />
+    <FlatReader
+      {publication}
+      {onBack}
+      onEdit={canEdit ? onEdit : undefined}
+      initialIndex={pageIndex}
+      onIndexChange={(i) => (pageIndex = i)}
+    />
   {/if}
 {/if}

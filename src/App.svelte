@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import ArtworkLibrary from "./lib/components/ArtworkLibrary.svelte";
   import Shelf from "./lib/components/Shelf.svelte";
   import Reader from "./lib/components/Reader.svelte";
   import Storyboard from "./lib/components/Storyboard.svelte";
@@ -10,11 +12,32 @@
     | { name: "shelf" }
     | { name: "reader"; bookId: string }
     | { name: "storyboard"; bookId: string }
-    | { name: "new" };
+    | { name: "new" }
+    | { name: "artwork" };
 
   let view = $state<View>({ name: "shelf" });
   let viewMode = $state<"spine" | "3d" | "list">("spine");
   let shelfKey = $state(0);
+
+  const REDUCE_MOTION_KEY="pagemaster.reduceMotion.v1";
+  function loadMotionPreference():boolean {
+    try {return localStorage.getItem(REDUCE_MOTION_KEY)==="true";}catch{return false;}
+  }
+  let reduceMotionPreference=$state(loadMotionPreference());
+  let systemReduced=$state(false);
+  let reduceMotion=$derived(reduceMotionPreference||systemReduced);
+  onMount(()=>{
+    if(typeof window.matchMedia!=="function")return;
+    const media=window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update=()=>{systemReduced=media.matches;};
+    update();media.addEventListener?.("change",update);
+    return ()=>media.removeEventListener?.("change",update);
+  });
+  function toggleMotion(){
+    if(systemReduced)return;
+    reduceMotionPreference=!reduceMotionPreference;
+    try{localStorage.setItem(REDUCE_MOTION_KEY,String(reduceMotionPreference));}catch{/* use in-session preference */}
+  }
 
   function openBook(book: Book) {
     view = { name: "reader", bookId: book.id };
@@ -41,11 +64,11 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
-<div class="app-shell" class:is-builder={view.name === "storyboard"}>
+<div class="app-shell" class:is-builder={view.name === "storyboard"} class:reduce-motion={reduceMotion}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <header class="app-header">
     <div class="header-inner">
-      <button type="button" class="brand-btn" onclick={goShelf} aria-label="Pagemaster home">
+      <button type="button" class="brand-btn" onclick={goShelf} disabled={view.name==="storyboard"} title={view.name==="storyboard"?"Use Builder Back to leave safely":"Return to your library"} aria-label="Pagemaster home">
         <span class="brand-mark" aria-hidden="true">PM</span>
         <span class="brand-text">
           <span class="brand-title">Pagemaster</span>
@@ -56,11 +79,17 @@
     </div>
   </header>
 
-  <main id="main" class="app-main" class:app-main-wide={view.name === "storyboard"} tabindex="-1">
-    {#if view.name === "shelf"}
+  <main id="main" class="app-main" class:app-main-wide={view.name === "storyboard"} class:reader-enter={view.name === "reader"} tabindex="-1">
+    {#if view.name === "artwork"}
+      <ArtworkLibrary onBack={goShelf} />
+    {:else if view.name === "shelf"}
+      <button type="button" class="btn" onclick={()=>{view={name:"artwork"};}}>Illustrations library (review)</button>
       {#key shelfKey}
         <Shelf
           {viewMode}
+          {reduceMotion}
+          {systemReduced}
+          onToggleMotion={toggleMotion}
           onViewModeChange={(mode) => (viewMode = mode)}
           onOpen={openBook}
           onEdit={editBook}

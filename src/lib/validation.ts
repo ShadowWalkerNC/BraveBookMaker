@@ -1,7 +1,10 @@
 import {
   AGE_BANDS,
   AUTHOR_MAX_CHARS,
+  CAPTION_MAX_CHARS,
   COVER_ALT_MAX_CHARS,
+  CREDITS_MAX_CHARS,
+  DEDICATION_MAX_CHARS,
   PAGE_COUNT_MAX,
   PAGE_COUNT_MIN,
   TITLE_MAX_CHARS,
@@ -14,7 +17,10 @@ export type BookInputErrors = Partial<
   Record<"title" | "author" | "age_band" | "page_count" | "trim", string>
 >;
 export type UpdateBookErrors = Partial<
-  Record<"title" | "author" | "age_band" | "trim" | "cover_color" | "cover_alt", string>
+  Record<
+    "title" | "author" | "age_band" | "trim" | "cover_color" | "cover_alt" | "dedication" | "credits",
+    string
+  >
 >;
 
 /** Reject HTML-like tags and javascript: URLs while allowing prose like "2 < 3" or "x < y". */
@@ -66,9 +72,6 @@ export function validateBookInput(input: NewBookInput): BookInputErrors {
   ) {
     errors.page_count = `Page count must be ${PAGE_COUNT_MIN}\u2013${PAGE_COUNT_MAX}.`;
   }
-  if (!(TRIM_IDS as readonly string[]).includes(input.trim)) {
-    errors.trim = `Trim size must be one of ${TRIM_IDS.join(", ")}.`;
-  }
   return errors;
 }
 
@@ -112,10 +115,32 @@ export function validateUpdateBookInput(input: UpdateBookInput): UpdateBookError
     errors.cover_alt = "Cover description must be plain text, without HTML or executable links.";
   }
 
-  if (!(TRIM_IDS as readonly string[]).includes(input.trim)) {
-    errors.trim = `Trim size must be one of ${TRIM_IDS.join(", ")}.`;
+  const dedication = (input.dedication ?? "").trim();
+  if ([...dedication].length > DEDICATION_MAX_CHARS) {
+    errors.dedication = `Dedication must be ${DEDICATION_MAX_CHARS} characters or fewer.`;
+  } else if (containsMarkup(dedication)) {
+    errors.dedication = "Dedication must be plain text, without HTML or executable links.";
   }
+
+  const credits = (input.credits ?? "").trim();
+  if ([...credits].length > CREDITS_MAX_CHARS) {
+    errors.credits = `Credits must be ${CREDITS_MAX_CHARS} characters or fewer.`;
+  } else if (containsMarkup(credits)) {
+    errors.credits = "Credits must be plain text, without HTML or executable links.";
+  }
+
   return errors;
+}
+
+export function validateCaption(caption: string): string | null {
+  const trimmed = caption.trim();
+  if ([...trimmed].length > CAPTION_MAX_CHARS) {
+    return `Caption must be ${CAPTION_MAX_CHARS} characters or fewer.`;
+  }
+  if (containsMarkup(trimmed)) {
+    return "Caption must be plain text, without HTML or executable links.";
+  }
+  return null;
 }
 
 export function isValidBookInput(input: NewBookInput): boolean {
