@@ -1,66 +1,66 @@
-# Pagemaster
+# PageMasterStudio
 
-![Pagemaster banner: concept art of an illustrated library shelf, not a screenshot](docs/assets/pagemaster-shelf-concept.svg)
+![PageMasterStudio library shelf concept illustration, not an application screenshot](docs/assets/pagemaster-shelf-concept.svg)
 
-**A local-first book studio and a free digital library in development.** Authors bring their own writing. The planned reader lets people discover published books on an animated Three.js shelf.
+**A local-first book studio, library and reader for human-authored books.** PageMasterStudio is being developed as a Windows desktop workspace for composing illustrated books, recording or adding narration, reading offline and preparing print PDF and EPUB editions.
 
-## How a book goes from draft to reader
+> **Development status:** This default branch contains project documentation. The Windows application is being developed and reviewed separately. This repository is not a public installer, completed publishing service or release announcement.
 
-**Target workflow:** The manuscript stays on the author’s computer. Only an edition the author approves enters the public library.
+## Create, read and prepare a book
 
 ```mermaid
 flowchart LR
-    subgraph Local["Private author workspace"]
-        A["Human-authored manuscript"] --> B["Storyboard and assets"]
-        B --> C["Preview and validate"]
-    end
-    C --> D{"Author approves publication?"}
-    D -->|Not yet| B
-    D -->|Publish| E["Approved edition"]
-    E --> F["Free library and share link"]
+    A["Human-authored manuscript"] --> B["Local storyboard and assets"]
+    B --> C["Preview and validate"]
+    C --> D["Local reader"]
+    C --> E["Private editable backup"]
+    C --> F["PDF and EPUB export for review"]
+    F -.-> G["Future opt-in publishing"]
 ```
 
-## What this project is
+The author owns the writing and editorial decisions. The private working library is separate from any future public library; an approved export is not automatically published.
 
-- **Authoring:** Import or edit your own manuscript, organize pages in a storyboard, add artwork or narration, and preview the book. The Windows studio is the starting point; publishing is separate and intentional.
-- **Reading:** Browse a virtual bookshelf with visible spines, pull out a book, and turn pages. The reader presents the interactive elements chosen by the author. A children's book can have tappable illustrations and sounds; a course can have assignments and exercises. Provide a keyboard-friendly, reduced-motion reader as well.
-- **Free participation:** Reading, sharing, and publishing eligible books are intended to be free. Authors sign in and accept the publishing terms before making a book public. Public access is for approved editions, not private drafts or source assets.
-- **Human-authored policy:** AI-assisted illustration and voiceover are optional. The studio will not provide AI story, script, or curriculum writing or rewriting. Authors may use their own artwork and recordings. Attestation and reporting support this policy; no automated detector is presented as proof of authorship.
+### Windows studio and reader
 
-## How the reader uses a published book
+- Compose pages with your own manuscript, illustrations and narration. Organize the book's pages, cover, trim size and layout in a storyboard.
+- Read from a local library through an accessible flat reader. An optional animated Three.js bookshelf and page-turn view are being developed as experimental alternatives, not requirements.
+- Keep private reader notes and editorial content separate. Use an editable book archive to preserve your work; inspect publication exports before sending them to anyone.
+- Prepare PDF and EPUB editions through an export and preflight workflow. Review typography, page fit, illustration quality and accessibility before printing or sharing.
 
-**Target design:** The animated shelf and the reduced-motion list both open the same edition. The book determines what the reader shows; uploaded books do not run code.
+The current Windows implementation uses Rust, Tauri, WebView2, Svelte, TypeScript and local SQLite. The local workflow is designed to work without an account or automatic cloud uploads. System installation requirements may vary.
 
-```mermaid
-flowchart TD
-    A["Free library"] --> B["Animated Three.js shelf"]
-    A --> C["Accessible list and reduced motion"]
-    B --> D["Same structured book reader"]
-    C --> D
-    D --> E["Page text and illustrations"]
-    D --> F["Optional narration or tap-to-play sound"]
-    D --> G["Author-selected exercises"]
-```
+## What is verified and what is not
 
-## Current status
+| Area | Status |
+| --- | --- |
+| Local Windows authoring, library and reader | Implemented in development branches and exercised in local review builds; full current live user acceptance is pending. |
+| Manuscript intake, local asset management and reader persistence | Under review with automated checks. Save/reopen, accessibility and complete creator workflows require exact-build verification. |
+| PDF, EPUB and editable archives | Development implementations have automated verification. Final visual inspection of exported documents and full creator-to-reader acceptance are still required. |
+| Optional 3D shelf and reader | Experimental local review feature. Accessible flat reading remains the primary path. |
+| Desktop distribution | A public installer or supported release is not announced. |
+| Public library, account and publishing service | Planned; not live. |
+| Mobile and web clients | Planned; no supported release claimed. |
 
-The early Windows studio is being developed on feature branches. The default branch currently carries project documentation. The existing storyboard and script import are the foundation, not a finished publishing workflow. An isolated Windows build containing the native PDF command compiled. The latest native save-dialog export has **not** been verified. A flat reader prototype and standalone book-package tests have run in disposable copies; they are not a joined export-to-reader workflow. The Three.js shelf, public reader, accounts, publishing, payments, and print fulfillment are not live.
+This table describes development progress, not features available from the documentation-only default branch. No public download or launch date is promised.
 
-## Release plan
+## Authorship, accessibility and privacy
 
-| Milestone | Deliverable | What proves it |
-| --- | --- | --- |
-| **1. Make one real book** | Import one existing human-authored script, preserve stable page IDs, attach author-owned art or audio, and produce a versioned book package. | Edit, reorder, save, and reopen without losing page order or asset links. Validate the book package; test missing fields. Check native PDF export separately on Windows. |
-| **2. Read one published book** | Build the real Three.js spine-first shelf and accessible reader against the same package. Approve and publish one fictional or cleared title with a free link. | A reader with no author access can open the link, pull the book from the shelf, and read it. Test mouse, touch, keyboard, reduced motion, and denial of access to the draft. |
-| **3. Expand author tools and library** | Add publishing terms, moderation and reporting, optional illustration and voiceover workflows, and more author-selected reader elements. | Verify rights and publication settings, cancel or retry asset generation without losing approved assets, remove a publication, and confirm old links no longer expose withdrawn material. |
+- **Human authorship:** The app will not generate or rewrite stories, scripts or curriculum. Authors supply the text. Artwork and narration must be owned or appropriately licensed. Optional AI-assisted art or voice tools with author consent are a future feature, not an automatic upload or writing service.
+- **Local data:** The default design keeps working books on the user's computer. A private archive may include reader annotations and should be handled as sensitive. PDF and EPUB exports are intended for publication review, not as a substitute for an editable private backup.
+- **Accessibility:** Keyboard navigation, readable layouts, visible focus, reduced-motion support and an accessible flat reader are core design goals and require verification on actual devices. Alternative text and captions are distinct.
+- **Safe publication:** Any future public service must publish only author-approved editions. Drafts, credentials and private source assets must stay private. Uploaded books must not execute embedded code. Rights, moderation, reporting and removal procedures require separate review.
 
-**Parallel work:** The studio lane owns the book package and validators. The reader lane builds the shelf against a fictional fixture that follows that package. QA independently exercises the Windows and browser flows. Publishing policy, privacy and licensing review can proceed in parallel without changing the app. Integrate only after a working export can be consumed by the reader.
+## Roadmap
 
-## Privacy and later work
+1. **Finish the local creator workflow.** Verify manuscript intake, page/asset editing, save/reopen, reading, privacy and real exported PDF/EPUB files end to end in an isolated review library.
+2. **Prepare a supported Windows release.** Complete accessibility, responsive-layout and installation checks, document supported workflows and publish verified release artifacts only after review.
+3. **Expand the reader and library.** Develop optional richer reader views and device-appropriate layouts, with an accessible reading path.
+4. **Evaluate opt-in publishing.** Design a separate public library, author accounts, rights and privacy controls. Free access is the intended direction; paid downloads, print fulfillment, revenue sharing and educational extensions are later considerations, not commitments.
 
-- Keep drafts and provider credentials local. Optional provider calls require informed author action. Never put keys in the repository, book packages, shared assets, or logs.
-- Treat text, images, audio and interactions as structured content. Do not execute code embedded in uploaded books. A separate, isolated educational runner would be needed before offering Python or compiler exercises.
-- Optional purchases of licensed digital downloads, creator/platform revenue sharing, and hardcopy ordering come **after** the free library works. Revenue split, print partner, rights terms, and fees are not decided.
-- Metaverse integration is a future interface, not a dependency of the first reader.
+## Development and support
 
-Pagemaster is the development name. Open-source licensing is an intended project direction; do not infer license terms from repository visibility.
+Application changes are reviewed on feature branches. Documentation, code, testing evidence and release claims should match the same reviewed version before publication. Do not use a development build against an existing book library without a verified backup and compatible migration process.
+
+See the repository's [pull requests](https://github.com/ShadowWalkerNC/PageMasterStudio/pulls) for development and review history. Public repository visibility alone does not establish license terms for every branch, dependency or book; consult the applicable license and notices with a reviewed code release.
+
+No public library, download service, purchase or cloud account is required for the planned local studio workflow.
