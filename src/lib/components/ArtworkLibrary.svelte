@@ -32,33 +32,60 @@
   let confirmRemoveRole=$state<ReferenceRole|null>(null);
   let replacementRequired=$derived(referenceReplacementRequired(board?.slots.find(slot=>slot.role===targetAsset?.role),targetAsset?.id??""));
   let generation=0;
+  let mounted=false;
   let visible = $derived(records.slice(page*12,page*12+12));
   async function loadThumbs() {
+    if(!mounted)return;
     const token=++generation;
     thumbs={};
     for(const asset of visible) {
       try {
         const uri=await invoke<string>("thumbnail_review_artwork",{id:asset.id});
-        if(token!==generation)return;
+        if(!mounted||token!==generation)return;
         thumbs={...thumbs,[asset.id]:uri};
       } catch(e) {
-        if(token!==generation)return;
+        if(!mounted||token!==generation)return;
         error="Some artwork previews could not be opened.";
       }
     }
   }
-  async function refresh() {
-    records=await invoke<Asset[]>("list_review_artwork");
-    if(page*12>=records.length) page=0;
+  async function refresh(showAssetId?:string) {
+    if(!mounted)return;
+    const next=await invoke<Asset[]>("list_review_artwork");
+    if(!mounted)return;
+    records=next;
+    const index=showAssetId ? records.findIndex(item=>item.id===showAssetId) : -1;
+    if(index>=0) page=Math.floor(index/12);
+    else if(page*12>=records.length) page=0;
     await loadThumbs();
   }
-  onMount(()=>{ void (async()=>{busy=true; try{await refresh();}catch(e){error=String(e);}finally{busy=false;}})(); return()=>{generation++;}; });
+  onMount(()=>{
+    mounted=true;
+    void (async()=>{busy=true;try{await refresh();}catch(e){if(mounted)error=String(e);}finally{if(mounted)busy=false;}})();
+    return()=>{mounted=false;generation++;};
+  });
   async function importImage() {
+    if(!mounted||busy)return;
     busy=true;error="";notice="";
     try {
-      const record=await invoke<Asset|null>("import_review_artwork",{role,label,metadata});
-      if(record){notice="Artwork saved locally. Rights remain unverified.";label="";metadata="";await refresh();}
-    }catch(e){error=String(e);}finally{busy=false;}
+      const requested={role,label,metadata};
+      const record=await invoke<Asset|null>("import_review_artwork",requested);
+      // The native import may have completed after navigation. Do not cancel
+      // or delete it; only the detached view's completion work is suppressed.
+      if(!mounted)return;
+      if(record){
+        // Exact-hash import is idempotent and returns the existing record without
+        // changing role or metadata. Do not claim a new asset or a silent retag.
+        const alreadyPresent=records.some(item=>item.id===record.id)
+          || record.role!==requested.role || record.label!==requested.label
+          || record.metadata!==requested.metadata;
+        notice=alreadyPresent
+          ? `Already in artwork library: ${record.label} (${record.role}). Existing ID: ${record.id}. Existing role and source details were kept. Choose existing artwork or select a different image. Rights remain unverified.`
+          : `Artwork available in library: ${record.label} (${record.role}). Rights remain unverified.`;
+        label="";metadata="";
+        await refresh(record.id);
+      }
+    }catch(e){if(mounted)error=String(e);}finally{if(mounted)busy=false;}
   }
   function edit(asset:Asset) {selected=asset.id;label=asset.label;metadata=asset.metadata;}
   async function saveEdit() {
@@ -245,7 +272,7 @@ input,select,textarea{font:inherit;padding:.45em;width:100%;box-sizing:border-bo
 article{padding:.75rem;border:1px solid currentColor;border-radius:.5rem;overflow-wrap:anywhere}
 img{width:100%;height:13rem;object-fit:contain}
 h3{font-size:1rem;margin:.5rem 0}
-.hint{font-size:.9rem}.error{font-weight:bold}.replace-confirm{display:flex;align-items:center;gap:.5rem}.replace-confirm input{width:auto;flex:none}
+.hint{font-size:.9rem}.error{font-weight:bold}.art-library [role="status"]{overflow-wrap:anywhere}.replace-confirm{display:flex;align-items:center;gap:.5rem}.replace-confirm input{width:auto;flex:none}
 .reference-board{width:100%;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.7rem}
 .reference-board h3{grid-column:1/-1}.reference-board img{height:8rem}.reference-board h4{text-transform:capitalize;margin:.25rem 0}
 </style>
