@@ -86,7 +86,7 @@
       <ArtworkLibrary onBack={goShelf} />
     {:else if view.name === "shelf"}
       <button type="button" class="btn" onclick={()=>{view={name:"artwork"};}}>Illustrations library (review)</button>
-      <button type="button" class="btn" onclick={()=>{view={name:"longform"};}}>Read a local EPUB</button>
+      <button type="button" class="btn" onclick={()=>{view={name:"longform"};}}>Long-form library / read EPUB</button>
       {#key shelfKey}
         <Shelf
           {viewMode}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import LongformArtwork from "./LongformArtwork.svelte";
 
@@ -28,8 +28,38 @@
     artQueue = task.then(() => undefined, () => undefined);
     return task;
   }
+  type SavedEdition = {sha256:string;bytes:number;title:string|null;creators:string[];language:string|null;identifier:string|null;rights_statement:string|null;age_suggestion:string|null};
+  type Listing = {books:SavedEdition[];used_bytes:number;max_bytes:number;max_books:number;pending_count:number};
+  let shelf = $state<Listing|null>(null);
+  let shelfBusy = $state(false);
+  let shelfError = $state("");
+  let shelfNotice = $state("");
+  let saving = $state(false);
+  async function refreshShelf(){
+    if(shelfBusy)return;
+    shelfBusy=true;shelfError="";
+    try {
+      const result=await invoke<Listing>("list_longform_library");
+      if(alive)shelf=result;
+    }catch(e){if(alive)shelfError=String(e);}
+    finally{if(alive)shelfBusy=false;}
+  }
+  async function addToShelf(){
+    if(!preview||saving||shelfBusy||saved)return;
+    const current=preview; saving=true;shelfError="";shelfNotice="";
+    try{
+      const result=await invoke<{sha256:string;duplicate:boolean}>("add_longform_library",{owner,session:current.session});
+      if(!alive||preview?.session!==current.session)return;
+      if(result.sha256!==current.sha256)throw new Error("Saved edition identity mismatch.");
+      shelfNotice=result.duplicate?"Already in your local library.":"Saved exact original in your local library.";
+      await refreshShelf();
+    }catch(e){if(alive)shelfError=String(e);}
+    finally{if(alive)saving=false;}
+  }
+  onMount(()=>{void refreshShelf();});
   let { onBack }: { onBack: () => void } = $props();
   let preview = $state<Preview | null>(null);
+  let saved = $derived(!!preview && !!shelf?.books.some(book=>book.sha256===preview?.sha256));
   let chunk = $state<Chunk | null>(null);
   let busy = $state(false);
   let error = $state("");
@@ -42,12 +72,12 @@
   let alive = true;
   let request = 0;
 
-  async function choose() {
-    if (busy) return;
+  async function choose(id?:string) {
+    if (busy || saving || (id && shelfBusy)) return;
     const seq = ++request;
-    busy = true; error = ""; preview = null; chunk = null; priorStarts = []; selectedArt = null;
+    busy = true; error = ""; shelfNotice=""; preview = null; chunk = null; priorStarts = []; selectedArt = null;
     try {
-      const result = await invoke<Preview | null>("open_longform_preview", { owner });
+      const result = id ? await invoke<Preview | null>("open_longform_library", {owner,id}) : await invoke<Preview | null>("open_longform_preview", { owner });
       if (!alive || seq !== request) return;
       if (!result) return;
       preview = result;
@@ -108,16 +138,22 @@
 <section class="longform" aria-label="Local EPUB reader">
   <header class="lf-toolbar">
     <button type="button" class="btn" onclick={onBack}>Back to library</button>
-    <button type="button" class="btn" disabled={busy} onclick={choose}>{preview ? "Open another EPUB" : "Choose local EPUB"}</button>
+    <button type="button" class="btn" disabled={busy || saving} onclick={()=>choose()}>{preview ? "Open another EPUB" : "Choose local EPUB"}</button>
     <label class="font-label">Text size
       <input type="range" min="16" max="32" step="1" bind:value={font} aria-label="Reading text size" />
       <span>{font}</span>
     </label>
   </header>
-  <p class="privacy">Read-only preview. Original file stays unchanged. Open one original illustration at a time as a safe local raster preview. No upload, import, saved reading progress, or active web links.</p>
+  <p class="privacy">Read-only preview. Original file stays unchanged. Open one original illustration at a time as a safe local raster preview. No upload, automatic import, saved reading progress, or active web links. Save an exact local copy only with Add to local library.</p>
   {#if busy}<p role="status" aria-live="polite">Opening or loading local chapter…</p>{/if}
   {#if error}<p class="lf-error" role="alert">{error}</p>{/if}
+  {#if shelfError}<p class="lf-error" role="alert">{shelfError}</p>{/if}
+  {#if shelfNotice}<p role="status">{shelfNotice}</p>{/if}
   {#if preview}
+    <div class="lf-toolbar">
+      <button type="button" class="btn" disabled={saved||saving||busy||shelfBusy} onclick={addToShelf}>{saving?"Saving original":saved?"Saved in local library":"Add to local library"}</button>
+      <span>Local exact copy only; publisher rights metadata is not redistribution clearance.</span>
+    </div>
     <div class="lf-layout">
       <aside class="chapter-list" aria-label="Chapters in original spine order">
         <h2>{preview.title ?? "Untitled edition"}</h2>
@@ -182,6 +218,21 @@
     </div>
   {:else if !busy}
     <div class="empty-reader"><h1>Read an EPUB</h1><p>Choose a local edition to inspect its exact source and follow its original chapter order. This reader is separate from the storybook builder.</p></div>
+    <section class="local-shelf" aria-label="Saved long-form editions">
+      <h2>My local library</h2>
+      <p>Beta: 32 books or 512 MiB, separate from storybook projects. Listed details are stored source metadata, not a fresh verification of the original. Opening a saved edition verifies its exact original bytes again.</p>
+      {#if shelfBusy}<p role="status">Loading saved edition metadata.</p>
+      {:else if shelf}
+        <p>{shelf.books.length} / {shelf.max_books} saved books / {(shelf.used_bytes/1048576).toFixed(1)} / {(shelf.max_bytes/1048576).toFixed(0)} MiB</p>
+        {#if shelf.books.length===0}<p>No saved editions yet. Choose an EPUB and explicitly add it after previewing.</p>{/if}
+        {#each shelf.books as book (book.sha256)}
+          <article class="saved-edition">
+            <div><h3>{book.title??"Untitled edition"}</h3><p>{book.creators.join(", ")||"Creator not supplied"}</p><p>{(book.bytes/1048576).toFixed(2)} MiB / {book.language??"Language not supplied"}</p><details><summary>Stored edition metadata (verify on open)</summary><p class="digest">{book.sha256}</p><p>{book.identifier??"Identifier not supplied"}</p><p>Publisher rights statement: {book.rights_statement??"Not supplied"} (not clearance)</p><p>Age recommendation not provided.</p></details></div>
+            <button type="button" class="btn" disabled={busy||saving} onclick={()=>choose(book.sha256)}>Open saved edition</button>
+          </article>
+        {/each}
+      {:else}<button type="button" class="btn" onclick={refreshShelf}>Retry library</button>{/if}
+    </section>
   {/if}
 </section>
 
@@ -203,6 +254,9 @@
   .chapter-paper h1 {font-family:Georgia,serif;line-height:1.15;font-size:clamp(25px,4vw,38px);margin:.5rem 0 1rem}
   .chapter-text {font-family:Georgia,serif;font-size:var(--lf-font,21px);line-height:1.72;max-width:66ch;margin:0 auto 1em;white-space:pre-line}
   .lf-error {font-weight:600;color:#b93838}
+  .local-shelf {padding:16px;border:1px solid var(--border,#b0abaa);border-radius:12px}
+  .saved-edition {display:flex;justify-content:space-between;align-items:start;gap:16px;padding:16px 0;border-top:1px solid var(--border,#b0abaa);overflow-wrap:anywhere}
+  .saved-edition h3 {margin:0 0 6px}
   .empty-reader {padding:clamp(24px,5vw,68px);text-align:center}
   .chapter-paper footer {font-size:.9rem;border-top:1px solid #d8cbb2;padding-top:16px;margin-top:24px;justify-content:space-between}
   @media(max-width:750px){.lf-layout{grid-template-columns:1fr}.font-label{margin-inline-start:0}.chapter-list{padding:12px}.chapter-paper{padding:16px}}
