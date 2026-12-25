@@ -2433,8 +2433,14 @@ mod review_profile_tests {
         std::fs::create_dir_all(&existing_sub).unwrap();
         let non_existent_leaf = existing_sub.join("nested").join("review");
         let resolved = canonical_deepest_existing(&non_existent_leaf).expect("canonical path");
-        assert!(resolved.ends_with(Path::new("real_base").join("nested").join("review")));
-        assert!(paths_overlap(&resolved, &existing_sub));
+        // Compare canonical paths: the temporary directory may have a Windows
+        // short-name alias even though the resolved ancestor uses its long name.
+        let canonical_base = strip_windows_verbatim(std::fs::canonicalize(&existing_sub).unwrap());
+        assert_eq!(resolved, canonical_base.join("nested").join("review"));
+        assert!(paths_overlap(&resolved, &canonical_base));
+        assert!(paths_overlap(&canonical_base, &resolved));
+        let sibling = canonical_base.with_file_name("different_base");
+        assert!(!paths_overlap(&resolved, &sibling));
     }
 
     #[test]
