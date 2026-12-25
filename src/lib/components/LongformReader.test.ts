@@ -1,0 +1,104 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync, mount, unmount } from "svelte";
+vi.mock("svelte", () => vi.importActual<typeof import("svelte")>("../../../node_modules/svelte/src/index-client.js"));
+vi.mock("svelte/internal/init-operations", () => vi.importActual("../../../node_modules/svelte/src/internal/init-operations.js"));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+import { invoke } from "@tauri-apps/api/core";
+import LongformReader from "./LongformReader.svelte";
+
+const ipc = vi.mocked(invoke);
+const sha = "a".repeat(64);
+const header = {session:"1:"+sha,sha256:sha,bytes:112,title:"Fictional preview",creators:["Test writer"],language:"en",identifier:null,rights_statement:null,
+  chapters:[{heading:"First",linear:true,blocks:2,art:1},{heading:"Second",linear:true,blocks:1,art:0}]};
+const png = "data:image/png;base64,iVBORw0KGgo=";
+let host:HTMLElement; let app:ReturnType<typeof mount> | undefined;
+function click(label:string) {
+  const button = Array.from(host.querySelectorAll("button")).find(b=>b.textContent?.trim()===label);
+  if (!button) throw new Error("Missing button: "+label);
+  button.click(); flushSync();
+}
+beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype,"scrollIntoView",{configurable:true,value:vi.fn()});
+  vi.stubGlobal("IntersectionObserver",undefined);
+  host=document.createElement("div");document.body.append(host);
+});
+afterEach(async () => {
+  if(app) await unmount(app); app=undefined;
+  host.remove();vi.unstubAllGlobals();vi.clearAllMocks();
+});
+describe("ephemeral longform reader",()=>{
+  it("reads typed chunks, renders real local raster response, navigates and closes",async()=>{
+    ipc.mockImplementation(async (command, args) => {
+      if(command==="open_longform_preview") return header as never;
+      if(command==="longform_chapter"){
+        const {index,start}=args as {index:number;start:number};
+        return (index===0?{
+          index,start,next:start===0?1:null,total_blocks:2,heading:"First",
+          text_blocks:[start===0?"<script>literal text</script>":"Continued"],art:start===0?[{resource_id:0,after_text_blocks:1,alt:"Exact art",internal_name:"original.png"}]:[],stripped_external_links:1
+        }:{index,start,next:null,total_blocks:1,heading:"Second",text_blocks:["Second chapter"],art:[],stripped_external_links:0}) as never;
+      }
+      if(command==="longform_art") return {data_uri:png,width:2,height:3,source_width:2,source_height:3,source_sha256:"b".repeat(64),edition_sha256:sha} as never;
+      if(command==="close_longform_preview") return undefined as never;
+      throw new Error("Unexpected command");
+    });
+    app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
+    click("Choose local EPUB");
+    await vi.waitFor(()=>expect(host.textContent).toContain("literal text"));
+    expect(host.querySelector("img")).toBeNull();
+    click("View original artwork - Exact art");
+    await vi.waitFor(()=>expect(host.querySelector("img")?.getAttribute("src")).toBe(png));
+    expect(host.querySelector("script")).toBeNull();
+    expect(ipc).toHaveBeenCalledWith("longform_art",{session:header.session,chapter:0,resourceId:0});
+    expect(host.textContent).toContain("no link is active");
+    click("Hide original artwork - Exact art");
+    await vi.waitFor(()=>expect(host.querySelector("img")).toBeNull());
+    click("More text");
+    await vi.waitFor(()=>expect(host.textContent).toContain("Continued"));
+    click("Earlier text");
+    await vi.waitFor(()=>expect(host.textContent).toContain("literal text"));
+    const select=host.querySelector("select")!;
+    select.value="1";select.dispatchEvent(new Event("change",{bubbles:true}));flushSync();
+    await vi.waitFor(()=>expect(host.textContent).toContain("Second chapter"));
+    expect(ipc).toHaveBeenCalledWith("longform_chapter",{session:header.session,index:1,start:0}); if(app){await unmount(app);app=undefined;} expect(ipc).toHaveBeenCalledWith("close_longform_preview", {owner:expect.any(String)});
+  });
+  it("native picker cancel leaves reader empty and does not request a chapter",async()=>{
+    ipc.mockResolvedValue(null as never);
+    app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
+    click("Choose local EPUB");
+    await vi.waitFor(()=>expect((host.querySelectorAll("button")[1] as HTMLButtonElement).disabled).toBe(false));
+    expect(host.textContent).toContain("Read an EPUB");
+    expect(ipc.mock.calls.some(c=>c[0]==="longform_chapter")).toBe(false);
+  });
+  it("keeps only one selected raster and scopes a stale reader close",async()=>{
+    let resolveFirst:(v:unknown)=>void=()=>{};
+    let firstOwner="";
+    const markers=[{resource_id:0,after_text_blocks:0,alt:"A",internal_name:"a.png"},{resource_id:1,after_text_blocks:1,alt:"B",internal_name:"b.png"}];
+    const image={data_uri:png,width:2,height:3,source_width:2,source_height:3,source_sha256:"b".repeat(64),edition_sha256:sha};
+    ipc.mockImplementation(async(command,args)=>{
+      if(command==="open_longform_preview"){
+        firstOwner=(args as {owner:string}).owner; return header as never;
+      }
+      if(command==="longform_chapter")return {index:0,start:0,next:null,total_blocks:1,heading:"First",text_blocks:["Body"],art:markers,stripped_external_links:0} as never;
+      if(command==="longform_art"){
+        if((args as {resourceId:number}).resourceId===0)return await new Promise<unknown>(r=>{resolveFirst=r}) as never;
+        return image as never;
+      }
+      return undefined as never;
+    });
+    app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
+    click("Choose local EPUB");
+    await vi.waitFor(()=>expect(host.textContent).toContain("View original artwork - A"));
+    click("View original artwork - A");
+    await vi.waitFor(()=>expect(ipc).toHaveBeenCalledWith("longform_art",{session:header.session,chapter:0,resourceId:0}));
+    click("View original artwork - B");resolveFirst(image);
+    await vi.waitFor(()=>expect(host.querySelectorAll("img").length).toBe(1));
+    expect(host.querySelector("img")?.alt).toBe("B");
+    const oldOwner=firstOwner;
+    if(app){await unmount(app);app=undefined;}
+    expect(ipc).toHaveBeenCalledWith("close_longform_preview",{owner:oldOwner});
+    app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
+    click("Choose local EPUB");
+    await vi.waitFor(()=>expect(firstOwner).not.toBe(oldOwner));
+  });
+});
+

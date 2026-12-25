@@ -1,6 +1,8 @@
 mod backup;
 mod db;
 mod export_epub;
+pub mod longform_epub;
+mod longform_preview;
 mod export_pdf;
 mod models;
 mod publication;
@@ -876,6 +878,77 @@ fn read_review_artwork(path:&Path, root:&Path)->Result<Vec<u8>,String>{
     if bytes.len()!=opened.len() as usize {return Err("Artwork changed during import".into());}
     Ok(bytes)
 }
+
+/// Native picker is the only authority for the source path. No frontend path
+/// argument or persistent library state. Keep selected content in one bounded
+/// ephemeral preview and discard any stale picker completion.
+// Read exactly the selected local file using the existing no-follow,
+// single-link, bounded same-handle reader. Review confinement is checked
+// against the handle's final path, not a prior path lookup.
+fn read_selected_longform(path:&Path,review_root:Option<&Path>)->Result<longform_preview::Prepared,String>{
+    if !path.extension().and_then(|v|v.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("epub")){
+        return Err("Select an EPUB file".into());
+    }
+    validate_local_disk_path_syntax(path,"Selected EPUB").map_err(|_|"Select a regular local EPUB file")?;
+    #[cfg(not(windows))]
+    { let _=review_root; return Err("Same-handle local EPUB confinement is currently supported on Windows only".into()); }
+    #[cfg(windows)]
+    {
+        let root=canonical_local_disk_dir(review_root.unwrap_or(path.parent().ok_or("Selected EPUB has no parent")?),"EPUB files directory")
+            .map_err(|_|"Selected EPUB directory is not a regular local directory")?;
+        if !path_strictly_inside_root(path,&root){return Err("Select an EPUB inside the permitted files directory".into());}
+        let cap=longform_epub::ARCHIVE_MAX as u64;
+        let (bytes,identity)=read_handle_safe_regular_file(path,&root,cap,cap)
+            .map_err(|_|"Selected EPUB failed regular-file, identity, confinement or size checks")?;
+        if normalized_path_key(path)!=normalized_path_key(&identity.final_path){
+            return Err("Selected EPUB path changed during reading".into());
+        }
+        longform_preview::inspect_selected_bytes(bytes)
+    }
+}
+#[tauri::command]
+async fn open_longform_preview(
+    app:tauri::AppHandle,window:tauri::Window,owner:String,
+    preview:State<'_,longform_preview::PreviewStore>,layout:State<'_,RuntimeDataLayout>
+)->Result<Option<longform_preview::PreviewHeader>,String>{
+    let review_root=if layout.is_review_mode {
+        Some(layout.dialog_files_dir.clone().ok_or("Review files directory unavailable")?)
+    }else{None};
+    let (permit,caller)=preview.begin(owner)?;
+    let result=run_blocking(move||{
+        let result=(||{
+            let picked=file_dialog(&app,&window,review_root.as_deref())
+                .set_title("Read local EPUB (no import)").add_filter("EPUB",&["epub"])
+                .blocking_pick_file();
+            let Some(picked)=picked else{return Ok(None);};
+            let path=picked.into_path().map_err(|_|"Invalid EPUB location")?;
+            read_selected_longform(&path,review_root.as_deref()).map(Some)
+        })();
+        permit.finish(result)
+    }).await;
+    caller.complete();
+    result
+}
+#[tauri::command]
+fn longform_chapter(preview:State<'_,longform_preview::PreviewStore>,session:String,index:usize,start:usize)
+    ->Result<longform_preview::ChapterChunk,String>{preview.chapter(&session,index,start)}
+#[derive(serde::Serialize)]
+struct LongformRasterResponse {
+    data_uri:String,width:u32,height:u32,source_width:u32,source_height:u32,
+    source_sha256:String,edition_sha256:String,
+}
+#[tauri::command]
+async fn longform_art(preview:State<'_,longform_preview::PreviewStore>,session:String,chapter:usize,resource_id:usize)
+    ->Result<LongformRasterResponse,String>{
+    let preview=preview.inner().clone();
+    run_blocking(move||{
+        let r=preview.art(&session,chapter,resource_id)?;
+        Ok(LongformRasterResponse{data_uri:format!("data:image/png;base64,{}",BASE64.encode(r.png)),width:r.width,height:r.height,
+            source_width:r.source_width,source_height:r.source_height,source_sha256:r.source_sha256,edition_sha256:r.edition_sha256})
+    }).await
+}
+#[tauri::command]
+fn close_longform_preview(preview:State<'_,longform_preview::PreviewStore>,owner:String)->Result<(),String>{preview.close(&owner)}
 
 #[tauri::command]
 async fn list_review_artwork(catalog:State<'_,ReviewAssetCatalog>,layout:State<'_,RuntimeDataLayout>)->Result<Vec<asset_library::AssetRecord>,String>{
@@ -2033,6 +2106,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(DirtyFlag::default())
+        .manage(longform_preview::PreviewStore::default())
         .manage(ArtTray::default())
         .manage(ReviewAssetCatalog::default())
         .manage(studio::BundleStagingStore::default())
@@ -2075,6 +2149,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            open_longform_preview,
+            longform_chapter,
+            longform_art,
+            close_longform_preview,
             set_dirty_state,
             confirm_close,
             list_review_artwork,
