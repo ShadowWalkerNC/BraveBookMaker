@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { Book } from "../types";
+  import { ageBandLabel, trimAspectRatio, type Book } from "../types";
 
   interface Props {
     book: Book;
@@ -27,6 +27,8 @@
     onDelete,
   }: Props = $props();
   let confirmingDelete = $state(false);
+  let failedCoverUri = $state<string|null>(null);
+  let visibleCover = $derived(coverUri && failedCoverUri !== coverUri ? coverUri : null);
 
   let percent = $derived(
     book.page_count > 0
@@ -38,14 +40,14 @@
 <article class="book-card" aria-labelledby={`book-${book.id}`}>
   <div
     class="book-card-cover"
-    style={`--cover-color: ${book.cover_color || "#8c3f1d"}`}
+    style={`--cover-color: ${book.cover_color || "#8c3f1d"}; --trim-aspect: ${trimAspectRatio(book.trim)}`}
   >
-    {#if coverUri}
-      <img src={coverUri} alt={book.cover_alt || `${book.title} cover`} />
+    {#if visibleCover}
+      <img src={visibleCover} alt={book.cover_alt || `${book.title} cover`} onerror={()=>{failedCoverUri=visibleCover}} />
     {:else}
-      <div class="cover-cloth-card" aria-hidden="true">
+      <div class="cover-cloth-card">
         <span class="cover-cloth-card-band"></span>
-        <span class="cover-cloth-card-title">{book.title}</span>
+        <span class="cover-cloth-card-title">{book.cover_image ? "Cover unavailable" : "No cover artwork"}</span>
         <span class="cover-cloth-card-author">by {book.author}</span>
       </div>
     {/if}
@@ -60,7 +62,7 @@
   </div>
   <p class="byline">by {book.author}</p>
   <ul class="book-meta">
-    <li>Ages {book.age_band}</li>
+    <li>{ageBandLabel(book.age_band)}</li>
     <li>{book.page_count} pages</li>
     <li>{trimLabel}</li>
   </ul>

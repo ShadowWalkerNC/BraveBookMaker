@@ -13,6 +13,8 @@ vi.mock("../api", () => ({
   readCoverImage: vi.fn(),
   readPageImage: vi.fn(),
   readPageAudio: vi.fn(),
+  getReaderState: vi.fn(),
+  saveReaderState: vi.fn(),
 }));
 
 import * as api from "../api";
@@ -33,6 +35,8 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
     cover_color: "#2a5c4f",
     cover_image: "cover.png",
     cover_alt: "An owl on a pine branch",
+    dedication: "For Hannah",
+    credits: "Art by Jordan",
     created_at: "100",
     updated_at: "200",
     pages: [
@@ -44,6 +48,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         layout: "art-top",
         image_file: "p1.png",
         image_alt: "Owl under stars",
+        caption: "Owl plate caption",
         image_fit: "cover",
         audio_file: "p1-audio.wav",
       },
@@ -55,6 +60,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         layout: "side-by-side",
         image_file: "p2.png",
         image_alt: "River scene",
+        caption: "",
         image_fit: "contain",
         audio_file: null,
       },
@@ -66,6 +72,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         layout: "full-bleed",
         image_file: "p3.png",
         image_alt: "Valley scene",
+        caption: "",
         image_fit: "cover",
         audio_file: null,
       },
@@ -77,6 +84,7 @@ function makePublication(overrides: Partial<Publication> = {}): Publication {
         layout: "text-only",
         image_file: "p4-ignored.png",
         image_alt: "Should not render on text-only",
+        caption: "",
         image_fit: "contain",
         audio_file: null,
       },
@@ -106,6 +114,13 @@ beforeEach(() => {
     return `data:image/png;base64,PAGE_${pageId}`;
   });
   mockedApi.readPageAudio.mockResolvedValue("data:audio/wav;base64,UklGRg==");
+  mockedApi.getReaderState.mockResolvedValue([]);
+  mockedApi.saveReaderState.mockImplementation(async (_id, pageKey, noteText, inkJson) => ({
+    page_key: pageKey,
+    note_text: noteText,
+    ink_json: inkJson,
+    updated_at: "1",
+  }));
 });
 
 afterEach(() => {
@@ -207,5 +222,129 @@ describe("FlatReader", () => {
     // Escape goes back
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows markers, word taps, and a captioned margin plate", async () => {
+    const pub = makePublication();
+    const { host } = mountReader(pub);
+
+    expect(host.querySelector(".quiet-desk")).not.toBeNull();
+    const markers = host.querySelectorAll(".quiet-markers .quiet-marker");
+    expect(markers.length).toBe(5);
+    expect((markers[0] as HTMLButtonElement).getAttribute("aria-label")).toBe("Go to cover");
+    expect(markers[0].classList.contains("is-current")).toBe(true);
+
+    (markers[3] as HTMLButtonElement).click();
+    flushSync();
+    expect(host.querySelector(".reader-count")?.textContent?.trim()).toBe("Page 3 of 4");
+    expect(markers[3].classList.contains("is-current")).toBe(true);
+
+    (markers[1] as HTMLButtonElement).click();
+    flushSync();
+    expect(host.querySelector(".quiet-voice-hint")?.textContent?.trim()).toBe(
+      "Tap a word to hear the page read from there (device voice).",
+    );
+    expect(
+      host.querySelector('.quiet-word[data-word-index="0"]')?.textContent,
+    ).toBe("Night");
+    expect(host.querySelector(".story-render strong")?.textContent).toBe("velvet");
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.querySelector(".quiet-plate figcaption")?.textContent).toBe(
+        "Owl plate caption",
+      );
+    });
+
+    // Page 2 has image_alt only (empty caption) -> must NOT print image_alt as a visible caption.
+    (markers[2] as HTMLButtonElement).click();
+    flushSync();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.querySelector(".quiet-plate img")?.getAttribute("alt")).toBe("River scene");
+      expect(host.querySelector(".quiet-plate figcaption")).toBeNull();
+    });
+  });
+
+  it("toggles annotate, notes, type size, and desk theme with persistence", () => {
+    const pub = makePublication();
+    const { host, onBack } = mountReader(pub);
+
+    const toolBtn = (label: string) =>
+      Array.from(host.querySelectorAll(".quiet-tools button")).find(
+        (b) => b.textContent?.trim() === label,
+      ) as HTMLButtonElement;
+
+    toolBtn("Annotate").click();
+    flushSync();
+    expect(toolBtn("Annotate").getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".quiet-ink.is-live")).not.toBeNull();
+    expect(toolBtn("Undo stroke").disabled).toBe(true);
+    expect(toolBtn("Clear ink").disabled).toBe(true);
+    toolBtn("Annotate").click();
+    flushSync();
+    expect(host.querySelector(".quiet-ink.is-live")).toBeNull();
+
+    toolBtn("Notes").click();
+    flushSync();
+    const panel = host.querySelector("#quiet-study-panel");
+    expect(panel).not.toBeNull();
+    expect(panel?.textContent).toContain("The Velvet Owl");
+    expect(panel?.textContent).toContain("For Hannah");
+    expect(panel?.textContent).toContain("Art by Jordan");
+    expect(panel?.textContent).toContain("the author's original text");
+    expect(panel?.textContent).toContain("Private local notes");
+    const area = panel?.querySelector("#quiet-notes-input") as HTMLTextAreaElement;
+    area.value = "Owl note";
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    expect(localStorage.getItem("pagemaster.notes.v1.pub-1.cover")).toBe("Owl note");
+
+    // Turning pages flushes pending durable SQLite reader note save immediately.
+    (host.querySelectorAll(".reader-nav button")[1] as HTMLButtonElement).click();
+    flushSync();
+    expect(mockedApi.saveReaderState).toHaveBeenCalledWith("pub-1", "cover", "Owl note", "[]");
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    flushSync();
+    expect(host.querySelector("#quiet-study-panel")).toBeNull();
+    expect(onBack).not.toHaveBeenCalled();
+
+    toolBtn("A+").click();
+    flushSync();
+    expect(host.querySelector(".quiet-scale-label")?.textContent?.trim()).toBe("110%");
+    expect(localStorage.getItem("pagemaster.readerSettings.v1")).toContain('"typeScale":1.1');
+
+    toolBtn("Dark").click();
+    flushSync();
+    expect(host.querySelector(".quiet-desk.desk-dark")).not.toBeNull();
+    expect(localStorage.getItem("pagemaster.readerSettings.v1")).toContain('"deskTheme":"dark"');
+
+    localStorage.clear();
+  });
+
+  it("opens at initialIndex, reports page turns, and keeps nav above the page", () => {
+    const pub = makePublication();
+    const onIndexChange = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const app = mount(FlatReader, {
+      target: host,
+      props: { publication: pub, onBack: vi.fn(), initialIndex: 2, onIndexChange },
+    });
+    flushSync();
+    mounted.push({ app, host });
+
+    expect(host.querySelector(".reader-count")?.textContent?.trim()).toBe("Page 2 of 4");
+
+    // Previous/Next sit above the page so they are visible without scrolling.
+    const nav = host.querySelector(".reader-nav")!;
+    const page = host.querySelector(".reader-page")!;
+    expect(nav.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    (host.querySelectorAll(".reader-nav button")[1] as HTMLButtonElement).click();
+    flushSync();
+    expect(host.querySelector(".reader-count")?.textContent?.trim()).toBe("Page 3 of 4");
+    expect(onIndexChange).toHaveBeenCalledWith(3);
   });
 });

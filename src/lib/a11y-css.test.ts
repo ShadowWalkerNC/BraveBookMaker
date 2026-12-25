@@ -32,3 +32,41 @@ describe("accessibility stylesheet contract", () => {
     expect(css).toMatch(/repeat\(auto-fill,\s*minmax\(16rem,\s*1fr\)\)/);
   });
 });
+
+// Must-fix slice 1 stylesheet contract: reachable reader controls, flat cover
+// uses the book cover color, 3D hint never blocks page turns.
+describe("must-fix slice 1 stylesheet contract", () => {
+  it("sticks the reader control bar to the viewport top", () => {
+    expect(css).toMatch(/\.reader-nav\s*\{[^}]*position:\s*sticky/s);
+    expect(css).toMatch(/\.reader-nav\s*\{[^}]*top:\s*0\.5rem/s);
+  });
+
+  it("paints the flat cover with the book cover color", () => {
+    expect(css).toMatch(/\.reader-cover\s*\{[^}]*background:\s*var\(--cover-color/s);
+    expect(css).toMatch(/\.reader-cover-title\s*\{[^}]*color:\s*#fffdf8/s);
+  });
+
+  it("floats the 3D page-turn hint without intercepting input", () => {
+    expect(css).toMatch(/\.reader3d-hint\s*\{[^}]*pointer-events:\s*none/s);
+  });
+
+  it("keeps full-bleed art edge-to-edge, trim-accurate covers, and clean heading focus", () => {
+    expect(css).toMatch(
+      /\.quiet-sheet\.reader-layout-full-bleed\.has-art\s+\.reader-art\s*\{[^}]*position:\s*absolute/s,
+    );
+    expect(css).toMatch(/\.book-card-cover\s*\{[^}]*aspect-ratio:\s*var\(--trim-aspect/s);
+    expect(css).toMatch(/\.cover-preview-card\s*\{[^}]*aspect-ratio:\s*var\(--trim-aspect/s);
+    expect(css).toMatch(/h2\[tabindex="-1"\]:focus\s*\{[^}]*outline:\s*none/s);
+  });
+
+  it("separates alt text and visible caption fields in art-top without overlapping grid cells", () => {
+    expect(css).not.toMatch(/\.builder-spread\.layout-art-top\s+\.alt-field\s*\{[^}]*grid-row:\s*2/s);
+    expect(css).toMatch(
+      /\.builder-spread\.layout-art-top\s+\.art-meta-fields\s*\{[^}]*grid-column:\s*2;\s*grid-row:\s*2/s,
+    );
+    expect(css).toMatch(
+      /\.art-meta-fields\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(12rem,\s*1fr\)\)/s,
+    );
+    expect(css).toMatch(/@media\s*\(max-width:\s*40rem\)\s*\{[\s\S]*\.art-meta-fields[\s\S]*grid-template-columns:\s*1fr/);
+  });
+});

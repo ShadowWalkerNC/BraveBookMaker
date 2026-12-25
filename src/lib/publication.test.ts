@@ -16,6 +16,8 @@ describe("toPublication", () => {
         cover_color: "#2a5c4f",
         cover_image: "cover-1.png",
         cover_alt: "Lantern on a green hill",
+        dedication: "For Hannah",
+        credits: "Story by Jordan",
         is_sample: false,
         created_at: "100",
         updated_at: "200",
@@ -30,6 +32,7 @@ describe("toPublication", () => {
           layout: "side-by-side",
           image_file: "img2.png",
           image_alt: "Hill at night",
+          caption: "Night falls over the hill",
           image_fit: "cover",
           audio_file: "p2-audio.wav",
         },
@@ -42,6 +45,7 @@ describe("toPublication", () => {
           layout: "art-top",
           image_file: null,
           image_alt: "",
+          caption: "",
           image_fit: "contain",
           audio_file: null,
         },
@@ -55,6 +59,8 @@ describe("toPublication", () => {
     expect(pub.cover_color).toBe("#2a5c4f");
     expect(pub.cover_image).toBe("cover-1.png");
     expect(pub.cover_alt).toBe("Lantern on a green hill");
+    expect(pub.dedication).toBe("For Hannah");
+    expect(pub.credits).toBe("Story by Jordan");
     expect(pub.pages).toEqual([
       {
         id: "p-1",
@@ -64,6 +70,7 @@ describe("toPublication", () => {
         layout: "art-top",
         image_file: null,
         image_alt: "",
+        caption: "",
         image_fit: "contain",
         audio_file: null,
       },
@@ -75,6 +82,7 @@ describe("toPublication", () => {
         layout: "side-by-side",
         image_file: "img2.png",
         image_alt: "Hill at night",
+        caption: "Night falls over the hill",
         image_fit: "cover",
         audio_file: "p2-audio.wav",
       },

@@ -6,7 +6,22 @@ pub const TRIM_SQUARE_8X8: &str = "square-8x8";
 pub const TRIM_PORTRAIT_85X11: &str = "portrait-8.5x11";
 pub const TRIM_TRADE_6X9: &str = "trade-6x9";
 pub const TRIMS: [&str; 3] = [TRIM_SQUARE_8X8, TRIM_PORTRAIT_85X11, TRIM_TRADE_6X9];
-pub const AGE_BANDS: [&str; 3] = ["0-3", "4-7", "8-12"];
+pub const AGE_BANDS: [&str; 9] = [
+    "0-3", "4-6", "4-7", "7-9", "8-12", "10-13", "14-18", "Adult", "College",
+];
+
+/// Display label for an age band without producing awkward strings like "Ages Adult".
+pub fn age_band_label(age_band: &str) -> String {
+    if age_band
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_digit())
+    {
+        format!("Ages {age_band}")
+    } else {
+        age_band.to_string()
+    }
+}
 pub const TEXT_ALIGNS: [&str; 3] = ["left", "center", "right"];
 pub const FONT_SIZES: [&str; 3] = ["sm", "md", "lg"];
 pub const PAGE_LAYOUTS: [&str; 4] = ["art-top", "side-by-side", "full-bleed", "text-only"];
@@ -22,6 +37,11 @@ pub const TITLE_MAX_CHARS: usize = 120;
 pub const AUTHOR_MAX_CHARS: usize = 120;
 pub const IMAGE_ALT_MAX_CHARS: usize = 240;
 pub const COVER_ALT_MAX_CHARS: usize = 240;
+pub const DEDICATION_MAX_CHARS: usize = 400;
+pub const CREDITS_MAX_CHARS: usize = 600;
+pub const CAPTION_MAX_CHARS: usize = 240;
+pub const READER_NOTE_MAX_CHARS: usize = 4000;
+pub const MAX_READER_INK_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Book {
@@ -35,6 +55,10 @@ pub struct Book {
     pub cover_color: String,
     pub cover_image: Option<String>,
     pub cover_alt: String,
+    #[serde(default)]
+    pub dedication: String,
+    #[serde(default)]
+    pub credits: String,
     pub is_sample: bool,
     pub created_at: String,
     pub updated_at: String,
@@ -50,8 +74,19 @@ pub struct Page {
     pub layout: String,
     pub image_file: Option<String>,
     pub image_alt: String,
+    #[serde(default)]
+    pub caption: String,
     pub image_fit: String,
     pub audio_file: Option<String>,
+}
+
+/// Private per-page reader ink and study notes stored separately from author text.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReaderPageState {
+    pub page_key: String,
+    pub note_text: String,
+    pub ink_json: String,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -88,6 +123,10 @@ pub struct UpdateBookInput {
     pub trim: String,
     pub cover_color: String,
     pub cover_alt: String,
+    #[serde(default)]
+    pub dedication: String,
+    #[serde(default)]
+    pub credits: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,6 +139,8 @@ pub struct SavePageInput {
     pub font_size: String,
     pub layout: String,
     pub image_alt: String,
+    #[serde(default)]
+    pub caption: String,
     #[serde(default = "default_image_fit")]
     pub image_fit: String,
 }
@@ -185,6 +226,35 @@ pub fn validate_cover_alt(cover_alt: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn validate_plain_optional_field(
+    value: &str,
+    max_chars: usize,
+    label: &str,
+) -> Result<(), String> {
+    let trimmed = value.trim();
+    if trimmed.chars().count() > max_chars {
+        return Err(format!("{label} must be {max_chars} characters or fewer."));
+    }
+    if crate::publication::contains_markup(trimmed) {
+        return Err(format!(
+            "{label} must be plain text, without HTML or executable links."
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_dedication(dedication: &str) -> Result<(), String> {
+    validate_plain_optional_field(dedication, DEDICATION_MAX_CHARS, "Dedication")
+}
+
+pub fn validate_credits(credits: &str) -> Result<(), String> {
+    validate_plain_optional_field(credits, CREDITS_MAX_CHARS, "Credits")
+}
+
+pub fn validate_caption(caption: &str) -> Result<(), String> {
+    validate_plain_optional_field(caption, CAPTION_MAX_CHARS, "Caption")
+}
+
 pub fn validate_update_book(input: &UpdateBookInput) -> Result<String, String> {
     if input.id.trim().is_empty() {
         return Err("Book not found.".to_string());
@@ -193,6 +263,8 @@ pub fn validate_update_book(input: &UpdateBookInput) -> Result<String, String> {
     validate_trim(&input.trim)?;
     let normalized_color = validate_cover_color(&input.cover_color)?;
     validate_cover_alt(&input.cover_alt)?;
+    validate_dedication(&input.dedication)?;
+    validate_credits(&input.credits)?;
     Ok(normalized_color)
 }
 
@@ -229,4 +301,47 @@ pub fn validate_formatting(text_align: &str, font_size: &str, image_alt: &str) -
         return Err("Image description must be plain text, without HTML or executable links.".to_string());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validates_exact_catalog_and_legacy_age_bands_without_remapping() {
+        for band in ["0-3", "4-6", "4-7", "7-9", "8-12", "10-13", "14-18", "Adult", "College"] {
+            let input = NewBookInput {
+                title: "Fixture Book".into(),
+                author: "Author".into(),
+                age_band: band.into(),
+                page_count: 4,
+                trim: TRIM_SQUARE_8X8.into(),
+            };
+            assert!(validate_input(&input).is_ok(), "expected valid age band: {band}");
+        }
+
+        for bad in ["7\u{2013}9", "13-99", "13+", "", "adult"] {
+            let input = NewBookInput {
+                title: "Fixture Book".into(),
+                author: "Author".into(),
+                age_band: bad.into(),
+                page_count: 4,
+                trim: TRIM_SQUARE_8X8.into(),
+            };
+            assert!(validate_input(&input).is_err(), "expected rejected age band: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn formats_age_band_labels_faithfully() {
+        assert_eq!(age_band_label("0-3"), "Ages 0-3");
+        assert_eq!(age_band_label("4-6"), "Ages 4-6");
+        assert_eq!(age_band_label("4-7"), "Ages 4-7");
+        assert_eq!(age_band_label("7-9"), "Ages 7-9");
+        assert_eq!(age_band_label("8-12"), "Ages 8-12");
+        assert_eq!(age_band_label("10-13"), "Ages 10-13");
+        assert_eq!(age_band_label("14-18"), "Ages 14-18");
+        assert_eq!(age_band_label("Adult"), "Adult");
+        assert_eq!(age_band_label("College"), "College");
+    }
 }

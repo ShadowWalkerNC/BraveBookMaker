@@ -49,6 +49,10 @@ pub(crate) struct Publication {
     pub cover_color: String,
     #[serde(default)]
     pub cover_alt: String,
+    #[serde(default)]
+    pub dedication: String,
+    #[serde(default)]
+    pub credits: String,
     pub created_at: String,
     pub updated_at: String,
     pub pages: Vec<PublicationPage>,
@@ -83,6 +87,8 @@ pub(crate) struct PublicationPage {
     pub layout: String,
     #[serde(default)]
     pub image_alt: String,
+    #[serde(default)]
+    pub caption: String,
     #[serde(default = "default_image_fit")]
     pub image_fit: String,
     #[serde(default)]
@@ -148,6 +154,8 @@ pub(crate) fn validate_metadata(pub_data: &Publication) -> Result<(), String> {
     validate_trim(&pub_data.trim)?;
     validate_cover_color(&pub_data.cover_color)?;
     validate_cover_alt(&pub_data.cover_alt)?;
+    crate::models::validate_dedication(&pub_data.dedication)?;
+    crate::models::validate_credits(&pub_data.credits)?;
     if !pub_data.assets.is_empty() {
         return Err("Release 1 book packages must have an empty assets list.".into());
     }
@@ -181,6 +189,8 @@ pub(crate) fn validate_metadata(pub_data: &Publication) -> Result<(), String> {
         }
         validate_formatting(&page.text_align, &page.font_size, &page.image_alt)
             .map_err(|e| format!("Page {number}: {e}"))?;
+        crate::models::validate_caption(&page.caption)
+            .map_err(|e| format!("Page {number}: {e}"))?;
         validate_layout(&page.layout)
             .map_err(|e| format!("Page {number}: {e}"))?;
         validate_image_fit(&page.image_fit)
@@ -210,6 +220,7 @@ pub(crate) fn from_book(source: &BookWithPages) -> Result<Publication, String> {
             font_size: page.font_size.clone(),
             layout: page.layout.clone(),
             image_alt: page.image_alt.clone(),
+            caption: page.caption.clone(),
             image_fit: page.image_fit.clone(),
             audio_file: page.audio_file.clone(),
         });
@@ -224,6 +235,8 @@ pub(crate) fn from_book(source: &BookWithPages) -> Result<Publication, String> {
         trim: book.trim.clone(),
         cover_color: book.cover_color.clone(),
         cover_alt: book.cover_alt.clone(),
+        dedication: book.dedication.clone(),
+        credits: book.credits.clone(),
         created_at: book.created_at.clone(),
         updated_at: book.updated_at.clone(),
         pages,
@@ -424,5 +437,41 @@ mod tests {
         assert_eq!(decoded.pages[0].layout, "art-top");
         assert_eq!(decoded.pages[0].text_align, "left");
         assert_eq!(decoded.pages[0].font_size, "md");
+    }
+
+    #[test]
+    fn round_trips_catalog_age_bands_and_rejects_en_dash() {
+        let folder = tempfile::tempdir().unwrap();
+        let database = Database::open(&db::db_path(folder.path())).unwrap();
+        let created = database
+            .create_book(&NewBookInput {
+                title: "Catalog Age Test".into(),
+                author: "Jordan".into(),
+                age_band: "7-9".into(),
+                page_count: 4,
+                trim: TRIM_SQUARE_8X8.into(),
+            })
+            .unwrap();
+        for page in &created.pages {
+            database
+                .save_page_text(
+                    &created.book.id,
+                    &page.id,
+                    &page.text,
+                    &format!("Page {} text.", page.position),
+                )
+                .unwrap();
+        }
+        let mut sample = database.get_book(&created.book.id).unwrap();
+        let decoded = decode(&encode(&sample).unwrap()).unwrap();
+        assert_eq!(decoded.age_band, "7-9");
+
+        sample.book.age_band = "Adult".into();
+        let decoded = decode(&encode(&sample).unwrap()).unwrap();
+        assert_eq!(decoded.age_band, "Adult");
+
+        let mut bad = decoded;
+        bad.age_band = "7\u{2013}9".into();
+        assert!(decode(&serde_json::to_vec(&bad).unwrap()).is_err());
     }
 }

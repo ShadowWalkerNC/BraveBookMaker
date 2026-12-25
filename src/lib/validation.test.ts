@@ -4,9 +4,15 @@ import {
   isValidBookInput,
   isValidCoverColor,
   validateBookInput,
+  validateCaption,
   validateUpdateBookInput,
 } from "./validation";
-import type { NewBookInput, UpdateBookInput } from "./types";
+import {
+  ageBandLabel,
+  trimAspectRatio,
+  type NewBookInput,
+  type UpdateBookInput,
+} from "./types";
 
 const valid: NewBookInput = {
   title: "Moon Boat",
@@ -46,10 +52,22 @@ describe("validateBookInput", () => {
     expect(validateBookInput({ ...valid, author: "<img src=x>" })).toHaveProperty("author");
   });
 
-  it("rejects unknown age bands", () => {
-    expect(validateBookInput({ ...valid, age_band: "13-99" })).toHaveProperty("age_band");
-    for (const band of ["0-3", "4-7", "8-12"]) {
+  it("accepts all exact legacy and catalog age bands and rejects invalid or remapped ones", () => {
+    for (const band of [
+      "0-3",
+      "4-6",
+      "4-7",
+      "7-9",
+      "8-12",
+      "10-13",
+      "14-18",
+      "Adult",
+      "College",
+    ]) {
       expect(validateBookInput({ ...valid, age_band: band })).not.toHaveProperty("age_band");
+    }
+    for (const bad of ["13-99", "7\u20139", "13+", "adult", ""]) {
+      expect(validateBookInput({ ...valid, age_band: bad })).toHaveProperty("age_band");
     }
   });
 
@@ -101,7 +119,15 @@ describe("validateUpdateBookInput", () => {
     expect(validateUpdateBookInput({ ...validUpdate, author: "javascript:alert(1)" })).toHaveProperty(
       "author",
     );
+    for (const band of ["4-6", "7-9", "10-13", "14-18", "Adult", "College"]) {
+      expect(validateUpdateBookInput({ ...validUpdate, age_band: band })).not.toHaveProperty(
+        "age_band",
+      );
+    }
     expect(validateUpdateBookInput({ ...validUpdate, age_band: "13+" })).toHaveProperty("age_band");
+    expect(validateUpdateBookInput({ ...validUpdate, age_band: "7\u20139" })).toHaveProperty(
+      "age_band",
+    );
     expect(validateUpdateBookInput({ ...validUpdate, trim: "unknown-trim" })).toHaveProperty("trim");
     expect(validateUpdateBookInput({ ...validUpdate, trim: "trade-6x9" })).not.toHaveProperty("trim");
   });
@@ -122,5 +148,32 @@ describe("validateUpdateBookInput", () => {
     expect(
       validateUpdateBookInput({ ...validUpdate, cover_alt: "2 < 3 lanterns on a hill" }),
     ).toEqual({});
+    expect(
+      validateUpdateBookInput({ ...validUpdate, dedication: "D".repeat(401) }),
+    ).toHaveProperty("dedication");
+    expect(
+      validateUpdateBookInput({ ...validUpdate, credits: "<b>Bad</b>" }),
+    ).toHaveProperty("credits");
+    expect(validateCaption("Visible plate caption")).toBeNull();
+    expect(validateCaption("C".repeat(241))).toContain("240");
+    expect(validateCaption("<script>x</script>")).toContain("plain text");
+  });
+});
+
+describe("ageBandLabel and trimAspectRatio", () => {
+  it("formats numeric bands with Ages prefix and keeps Adult/College natural", () => {
+    expect(ageBandLabel("0-3")).toBe("Ages 0-3");
+    expect(ageBandLabel("4-7")).toBe("Ages 4-7");
+    expect(ageBandLabel("7-9")).toBe("Ages 7-9");
+    expect(ageBandLabel("14-18")).toBe("Ages 14-18");
+    expect(ageBandLabel("Adult")).toBe("Adult");
+    expect(ageBandLabel("College")).toBe("College");
+  });
+
+  it("maps trim ids to faithful CSS aspect ratios", () => {
+    expect(trimAspectRatio("square-8x8")).toBe("1 / 1");
+    expect(trimAspectRatio("portrait-8.5x11")).toBe("8.5 / 11");
+    expect(trimAspectRatio("trade-6x9")).toBe("6 / 9");
+    expect(trimAspectRatio("unknown")).toBe("1 / 1");
   });
 });

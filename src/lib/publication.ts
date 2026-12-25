@@ -14,6 +14,8 @@ export function toPublication(source: BookWithPages): Publication {
     cover_color: source.book.cover_color,
     cover_image: source.book.cover_image,
     cover_alt: source.book.cover_alt,
+    dedication: source.book.dedication ?? "",
+    credits: source.book.credits ?? "",
     created_at: source.book.created_at,
     updated_at: source.book.updated_at,
     pages: ordered.map((p) => ({
@@ -24,6 +26,7 @@ export function toPublication(source: BookWithPages): Publication {
       layout: p.layout,
       image_file: p.image_file,
       image_alt: p.image_alt,
+      caption: p.caption ?? "",
       image_fit: p.image_fit ?? "contain",
       audio_file: p.audio_file ?? null,
     })),

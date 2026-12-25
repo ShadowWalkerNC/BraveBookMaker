@@ -3,6 +3,8 @@
   import { toastError, toastSuccess } from "../toast.svelte";
   import {
     AGE_BANDS,
+    DEFAULT_AGE_BAND,
+    ageBandLabel,
     FIXED_TRIM_ID,
     PAGE_COUNT_DEFAULT,
     PAGE_COUNT_MAX,
@@ -23,7 +25,7 @@
   let headingEl = $state<HTMLHeadingElement | null>(null);
   let title = $state("");
   let author = $state("");
-  let age_band = $state<string>(AGE_BANDS[1]);
+  let age_band = $state<string>(DEFAULT_AGE_BAND);
   let page_count = $state(PAGE_COUNT_DEFAULT);
   let trim = $state<string>(FIXED_TRIM_ID);
   let errors = $state<BookInputErrors>({});
@@ -124,7 +126,7 @@
       aria-describedby={errors.age_band ? "book-age-error" : undefined}
     >
       {#each AGE_BANDS as band (band)}
-        <option value={band}>Ages {band}</option>
+        <option value={band}>{ageBandLabel(band)}</option>
       {/each}
     </select>
     {#if errors.age_band}
