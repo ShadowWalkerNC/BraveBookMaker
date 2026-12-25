@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import {
     commitContentBundle,
     discardContentBundle,
@@ -29,12 +30,30 @@
   let errorMsg = $state<string | null>(null);
   let report = $state<BundleInspectionReport | null>(null);
   let headingEl = $state<HTMLHeadingElement | null>(null);
+  let dialogEl: HTMLDialogElement;
+  let closing = $state(false);
+  let opener: HTMLElement | null = null;
 
-  $effect(() => {
-    headingEl?.focus();
+  function leaveDialog() {
+    if (dialogEl?.open) dialogEl.close();
+    if (opener?.isConnected) opener.focus();
+  }
+
+  onMount(() => {
+    opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Native top layer blocks background pointer and keyboard interaction.
+    // If unavailable, fail closed rather than rendering an inline importer.
+    try {
+      dialogEl.showModal();
+      headingEl?.focus();
+    } catch {
+      closed = true;
+      onClose();
+    }
     return () => {
       closed = true;
       pickGeneration += 1;
+      leaveDialog();
     };
   });
 
@@ -50,7 +69,8 @@
   }
 
   async function handleClose() {
-    if (committing) return;
+    if (committing || closing || closed) return;
+    closing = true;
     closed = true;
     pickGeneration += 1;
     const token = report?.bundle_token;
@@ -58,18 +78,18 @@
     confirmedRights = false;
     allowDuplicate = false;
     await releaseTokenIfAny(token);
+    leaveDialog();
     onClose();
   }
 
-  function handleKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      void handleClose();
-    }
+  function handleCancel(event: Event) {
+    // The browser must not dismiss the dialog while a write is in flight.
+    event.preventDefault();
+    void handleClose();
   }
 
   async function handlePick(pickMode: "folder" | "file") {
-    if (picking || committing) return;
+    if (picking || committing || closing || closed) return;
     picking = true;
     errorMsg = null;
     confirmedRights = false;
@@ -105,7 +125,7 @@
   }
 
   async function handleCommit() {
-    if (!report || !report.can_commit || !confirmedRights || committing) return;
+    if (!report || !report.can_commit || !confirmedRights || committing || closing || closed) return;
     if (report.duplicate_of_existing_book && !allowDuplicate) return;
     committing = true;
     errorMsg = null;
@@ -117,6 +137,8 @@
       report = null;
       confirmedRights = false;
       allowDuplicate = false;
+      closed = true;
+      leaveDialog();
       onImported(imported);
     } catch (e: unknown) {
       report = null;
@@ -130,22 +152,12 @@
   }
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div
-  class="modal-backdrop"
-  role="presentation"
-  onclick={(e) => {
-    if (e.target === e.currentTarget) void handleClose();
-  }}
+<dialog
+  class="bundle-modal"
+  aria-labelledby="bundle-modal-title"
+  bind:this={dialogEl}
+  oncancel={handleCancel}
 >
-  <div
-    class="modal-card bundle-modal"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="bundle-modal-title"
-  >
     <div class="bundle-modal-header">
       <h2 id="bundle-modal-title" tabindex="-1" bind:this={headingEl}>
         Import Local Content Bundle
@@ -154,12 +166,13 @@
         type="button"
         class="btn btn-secondary btn-compact"
         onclick={handleClose}
-        disabled={committing}
+        disabled={committing || closing}
       >
         Close
       </button>
     </div>
 
+    <div class="bundle-modal-body">
     <p class="bundle-intro">
       Read-only preview first: choose a folder or a <code>page-manifest.json</code> / plain manuscript
       (<code>.txt</code>, <code>.md</code>) with numbered original artwork and optional audio. Source
@@ -173,7 +186,7 @@
           id="bundle-split-mode"
           class="layout-select"
           bind:value={splitMode}
-          disabled={picking || committing}
+          disabled={picking || committing || closing}
         >
           <option value="blank-lines">Blank lines</option>
           <option value="divider">Divider lines (---, ===, ***)</option>
@@ -183,7 +196,7 @@
         <input
           type="checkbox"
           bind:checked={pickSeparateMedia}
-          disabled={picking || committing}
+          disabled={picking || committing || closing}
         />
         <span>Pick a separate folder for numbered images/audio</span>
       </label>
@@ -192,7 +205,7 @@
           type="button"
           class="btn btn-secondary"
           onclick={() => handlePick("folder")}
-          disabled={picking || committing}
+          disabled={picking || committing || closing}
         >
           {picking ? "Scanning…" : "Choose Bundle Folder"}
         </button>
@@ -200,7 +213,7 @@
           type="button"
           class="btn btn-secondary"
           onclick={() => handlePick("file")}
-          disabled={picking || committing}
+          disabled={picking || committing || closing}
         >
           {picking ? "Scanning…" : "Choose Manifest / Manuscript"}
         </button>
@@ -334,7 +347,11 @@
           {/each}
         </ul>
 
-        {#if report.can_commit}
+      </section>
+    {/if}
+    </div>
+    <footer class="bundle-modal-footer">
+    {#if report?.can_commit}
           <div class="bundle-confirm">
             {#if report.duplicate_of_existing_book}
               <label class="preflight-bleed-toggle bundle-dup-confirm">
@@ -342,11 +359,10 @@
                   type="checkbox"
                   data-testid="confirm-duplicate-copy"
                   bind:checked={allowDuplicate}
-                  disabled={committing}
+                  disabled={committing || closing}
                 />
                 <span>
-                  This exact bundle is already in this library ({report.existing_duplicate_book_ids.length} existing {report.existing_duplicate_book_ids.length === 1 ? "copy" : "copies"}).
-                  Import another copy.
+                  This exact bundle already has {report.existing_duplicate_book_ids.length} {report.existing_duplicate_book_ids.length === 1 ? "copy" : "copies"} in this library. Import another copy.
                 </span>
               </label>
             {/if}
@@ -355,34 +371,28 @@
                 type="checkbox"
                 data-testid="confirm-rights"
                 bind:checked={confirmedRights}
-                disabled={committing}
+                disabled={committing || closing}
               />
               <span>
-                I reviewed this exact preview (<code>{report.bundle_sha256.slice(0, 12)}&hellip;</code>)
-                and confirm I am authorized to import these files privately as a new book.
+                I reviewed this exact preview (<code>{report.bundle_sha256.slice(0, 12)}&hellip;</code>) and am authorized to import these files privately as a new book.
               </span>
             </label>
-            <div class="bundle-confirm-actions">
-              <button
-                type="button"
-                class="btn btn-secondary"
-                onclick={handleClose}
-                disabled={committing}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                class="btn btn-primary"
-                onclick={handleCommit}
-                disabled={!confirmedRights || (report.duplicate_of_existing_book && !allowDuplicate) || committing}
-              >
-                {committing ? "Importing…" : "Import as New Book"}
-              </button>
-            </div>
           </div>
-        {/if}
-      </section>
     {/if}
-  </div>
-</div>
+      <div class="bundle-confirm-actions">
+        <button type="button" class="btn btn-secondary" onclick={handleClose} disabled={committing || closing}>
+          Cancel
+        </button>
+        {#if report?.can_commit}
+          <button
+            type="button"
+            class="btn btn-primary"
+            onclick={handleCommit}
+            disabled={!confirmedRights || (report.duplicate_of_existing_book && !allowDuplicate) || committing || closing}
+          >
+            {committing ? "Importing." : "Import as New Book"}
+          </button>
+        {/if}
+      </div>
+    </footer>
+</dialog>

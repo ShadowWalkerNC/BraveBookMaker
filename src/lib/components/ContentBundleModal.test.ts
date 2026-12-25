@@ -81,6 +81,10 @@ function mountModal(onImported = vi.fn(), onClose = vi.fn()) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // jsdom does not implement the browser top-layer API; simulate the
+  // open/close attribute only. Real modality and layout need visual QA.
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function(this: HTMLDialogElement) { this.setAttribute("open", ""); } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function(this: HTMLDialogElement) { this.removeAttribute("open"); } });
 });
 
 afterEach(() => {
@@ -91,6 +95,64 @@ afterEach(() => {
 });
 
 describe("ContentBundleModal", () => {
+  it("opens a native dialog with a single content region and persistent independent actions", async () => {
+    mockedApi.pickAndInspectContentBundle.mockResolvedValue(makeReport());
+    const { host } = mountModal();
+    const dialog = host.querySelector("dialog[open]") as HTMLDialogElement;
+    expect(dialog).not.toBeNull();
+    expect(dialog.getAttribute("aria-labelledby")).toBe("bundle-modal-title");
+    expect(document.activeElement?.id).toBe("bundle-modal-title");
+    const body = dialog.querySelector(".bundle-modal-body")!;
+    const footer = dialog.querySelector(".bundle-modal-footer")!;
+    expect(body.parentElement).toBe(dialog);
+    expect(footer.parentElement).toBe(dialog);
+    expect(body.contains(footer)).toBe(false);
+    (Array.from(body.querySelectorAll("button")).find(b => b.textContent?.includes("Choose Bundle Folder"))!).click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(body.querySelector(".bundle-page-list")).not.toBeNull();
+      expect(footer.querySelector('[data-testid="confirm-rights"]')).not.toBeNull();
+      expect(footer.textContent).toContain("Import as New Book");
+    });
+  });
+
+  it("prevents escape and close during an in-flight commit, while preserving explicit confirmation", async () => {
+    mockedApi.pickAndInspectContentBundle.mockResolvedValue(makeReport());
+    let finish!: (book: any) => void;
+    mockedApi.commitContentBundle.mockReturnValue(new Promise(r => finish = r));
+    const { host, onClose, onImported } = mountModal();
+    const dialog = host.querySelector("dialog")!;
+    (Array.from(host.querySelectorAll("button")).find(b => b.textContent?.includes("Choose Bundle Folder"))!).click();
+    const importButton = () => Array.from(host.querySelectorAll("button")).find(b => b.textContent?.includes("Import as New Book"))!;
+    await vi.waitFor(() => { flushSync(); expect(importButton().disabled).toBe(true); });
+    (host.querySelector('[data-testid="confirm-rights"]') as HTMLInputElement).click();
+    flushSync();
+    importButton().click();
+    flushSync();
+    expect(mockedApi.commitContentBundle).toHaveBeenCalledTimes(1);
+    const cancel = new Event("cancel", { cancelable: true });
+    dialog.dispatchEvent(cancel);
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(Array.from(host.querySelectorAll("button")).filter(b => /Close|Cancel|Importing/.test(b.textContent ?? "")).every(b => b.disabled)).toBe(true);
+    finish({ book: { id: "new" }, pages: [] });
+    await vi.waitFor(() => expect(onImported).toHaveBeenCalledTimes(1));
+  });
+
+  it("restores opener focus and safely cancels through the dialog cancel event", async () => {
+    const opener = document.createElement("button");
+    document.body.appendChild(opener);
+    opener.focus();
+    try {
+      const { host, onClose } = mountModal();
+      const cancel = new Event("cancel", { cancelable: true });
+      host.querySelector("dialog")!.dispatchEvent(cancel);
+      expect(cancel.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(document.activeElement).toBe(opener);
+    } finally { opener.remove(); }
+  });
+
   it("shows supplied source credits without implying publication clearance", async () => {
     mockedApi.pickAndInspectContentBundle.mockResolvedValue(makeReport({
       credits: "Historical author and edition attribution",
