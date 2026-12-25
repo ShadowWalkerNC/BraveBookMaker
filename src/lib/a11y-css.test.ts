@@ -50,9 +50,27 @@ describe("must-fix slice 1 stylesheet contract", () => {
     expect(css).toMatch(/\.reader3d-hint\s*\{[^}]*pointer-events:\s*none/s);
   });
 
-  it("keeps full-bleed art edge-to-edge, trim-accurate covers, and clean heading focus", () => {
+  it("keeps general full-bleed art edge-to-edge and Quiet Page uncropped, with accurate covers and heading focus", () => {
+    // The general full-bleed style remains available outside the accessible
+    // Quiet Page reading view. Anchor the selector to avoid matching its override.
     expect(css).toMatch(
-      /\.quiet-sheet\.reader-layout-full-bleed\.has-art\s+\.reader-art\s*\{[^}]*position:\s*absolute/s,
+      /^\.reader-layout-full-bleed\.has-art\s+\.reader-art\s*\{[^}]*position:\s*absolute/sm,
+    );
+    expect(css).toMatch(
+      /^\.reader-layout-full-bleed\.has-art\s+\.reader-art img\s*\{[^}]*object-fit:\s*cover/sm,
+    );
+    // Quiet Page must keep all original art, prose, and captions visible.
+    expect(css).toMatch(
+      /^\.quiet-sheet\.reader-layout-full-bleed\.has-art\s*\{[^}]*overflow:\s*visible/sm,
+    );
+    expect(css).toMatch(
+      /^\.quiet-sheet\.reader-layout-full-bleed\.has-art\s+\.reader-art\s*\{[^}]*position:\s*static/sm,
+    );
+    expect(css).toMatch(
+      /^\.quiet-sheet\.reader-layout-full-bleed\.has-art\s+\.reader-art img\s*\{[^}]*object-fit:\s*contain/sm,
+    );
+    expect(css).toMatch(
+      /^\.quiet-sheet\.reader-layout-full-bleed\.has-art\s+\.reader-art figcaption\s*\{[^}]*display:\s*block/sm,
     );
     expect(css).toMatch(/\.book-card-cover\s*\{[^}]*aspect-ratio:\s*var\(--trim-aspect/s);
     expect(css).toMatch(/\.cover-preview-card\s*\{[^}]*aspect-ratio:\s*var\(--trim-aspect/s);
