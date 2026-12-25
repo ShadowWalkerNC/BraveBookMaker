@@ -448,6 +448,11 @@ fn validate_zip_central_directory(zip_bytes: &[u8]) -> Result<(), String> {
 }
 
 fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, String> {
+    db.import_archive_book(&decode_zip_archive(zip_bytes)?.0)
+}
+
+pub(crate) fn decode_zip_archive(zip_bytes: &[u8]) -> Result<(ArchiveBookImport, u64), String> {
+    if zip_bytes.len() > MAX_ARCHIVE_BYTES { return Err("Backup file exceeds the 150 MiB limit.".into()); }
     validate_zip_central_directory(zip_bytes)?;
     let mut archive = ZipArchive::new(Cursor::new(zip_bytes))
         .map_err(|e| format!("Could not open backup archive: {e}"))?;
@@ -699,7 +704,7 @@ fn import_zip_archive(db: &Database, zip_bytes: &[u8]) -> Result<BookWithPages, 
         reader_state: imported_reader_state,
     };
 
-    db.import_archive_book(&import)
+    Ok((import, cumulative_decompressed))
 }
 
 #[cfg(test)]

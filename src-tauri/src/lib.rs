@@ -1,4 +1,6 @@
 mod backup;
+mod library_cli;
+pub use library_cli::run_library_cli;
 mod db;
 mod export_epub;
 pub mod longform_epub;
