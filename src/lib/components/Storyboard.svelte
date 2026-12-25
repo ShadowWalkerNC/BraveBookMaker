@@ -122,6 +122,8 @@
   let imageUri = $state<string | null>(null);
   let audioUri = $state<string | null>(null);
   let offlineVoices = $state<OfflineVoice[]>([]);
+  let voiceDiscovery = $state<"loading" | "available" | "empty" | "error">("loading");
+  let voiceDiscoveryAttempt = $state(0);
   let selectedVoice = $state<string>("");
   let voiceRate = $state<number>(0);
   let narrationStatuses = $state<PageNarrationStatus[]>([]);
@@ -337,19 +339,29 @@
     };
   });
 
-  // Load installed offline Windows voices once for optional narration generation.
+  // Discover local voices; a backend failure is not evidence of zero voices.
+  // Each retry owns its response. Unmounted or superseded results are ignored.
   $effect(() => {
+    void voiceDiscoveryAttempt;
     let active = true;
-    listOfflineVoices()
+    voiceDiscovery = "loading";
+    offlineVoices = [];
+    Promise.resolve()
+      .then(() => listOfflineVoices())
       .then((voices) => {
         if (!active) return;
+        if (!Array.isArray(voices)) throw new Error("Invalid voice discovery response");
         offlineVoices = voices;
-        if (!selectedVoice && voices.length > 0) {
-          selectedVoice = voices[0].name;
+        if (!voices.some(voice => voice.name === selectedVoice)) {
+          selectedVoice = voices[0]?.name ?? "";
         }
+        voiceDiscovery = voices.length > 0 ? "available" : "empty";
       })
       .catch(() => {
-        if (active) offlineVoices = [];
+        if (!active) return;
+        offlineVoices = [];
+        selectedVoice = "";
+        voiceDiscovery = "error";
       });
     return () => {
       active = false;
@@ -2147,7 +2159,7 @@
         >
           Import Audio
         </button>
-        {#if offlineVoices.length > 0}
+        {#if voiceDiscovery === "available" && offlineVoices.length > 0}
           <select
             class="layout-select"
             aria-label="Offline voice"
@@ -2179,7 +2191,16 @@
             {audioBusy ? "Generating…" : "Generate Voice"}
           </button>
         {:else if !isRecording}
-          <span class="narration-hint">No offline system voices detected — use Record or Import Audio.</span>
+          {#if voiceDiscovery === "loading"}
+            <span class="narration-hint" role="status">Checking offline system voices… Record and Import Audio remain available.</span>
+          {:else if voiceDiscovery === "error"}
+            <span class="narration-hint" role="alert">Could not check offline system voices. Retry or use Record or Import Audio.</span>
+          {:else if voiceDiscovery === "empty"}
+            <span class="narration-hint" role="status">No offline system voices detected — use Record or Import Audio.</span>
+          {/if}
+          {#if voiceDiscovery === "error" || voiceDiscovery === "empty"}
+            <button type="button" class="btn btn-secondary btn-compact" disabled={busy || audioBusy || isRecording} onclick={() => voiceDiscoveryAttempt += 1}>Retry voices</button>
+          {/if}
         {/if}
         {#if audioUri}
           <audio controls src={audioUri} aria-label="Page narration preview"></audio>

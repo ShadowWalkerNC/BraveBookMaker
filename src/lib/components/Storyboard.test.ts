@@ -1204,3 +1204,35 @@ describe("Storyboard", () => {
     expect(previewAudio).toBeNull();
   });
 });
+
+it("distinguishes pending offline voice discovery from an error and recovers on Retry", async()=>{
+  let rejectDiscovery!: (reason:unknown)=>void;
+  mockedApi.listOfflineVoices.mockImplementationOnce(()=>new Promise((_resolve,reject)=>{rejectDiscovery=reject;}));
+  const {host}=await mountStoryboard({book:makeBook(),pages:makePages(1)});
+  host.querySelector<HTMLButtonElement>("#builder-tab-narration")!.click();flushSync();
+  const panel=host.querySelector("#builder-panel-narration")!;
+  expect(panel.textContent).toContain("Checking offline system voices");
+  expect(panel.textContent).not.toContain("No offline system voices detected");
+  rejectDiscovery(new Error("Synthetic discovery failure"));
+  await vi.waitFor(()=>{flushSync();expect(panel.textContent).toContain("Could not check offline system voices");});
+  expect(panel.textContent).not.toContain("No offline system voices detected");
+  expect(panel.querySelector('select[aria-label="Offline voice"]')).toBeNull();
+  expect(panel.textContent).toContain("Import Audio");
+  mockedApi.listOfflineVoices.mockResolvedValueOnce([{name:"Synthetic local voice",culture:"en-US",gender:"Unknown"}]);
+  Array.from(panel.querySelectorAll("button")).find(b=>b.textContent?.trim()==="Retry voices")!.click();flushSync();
+  await vi.waitFor(()=>{flushSync();expect(panel.querySelector('select[aria-label="Offline voice"]')).not.toBeNull();});
+  expect((panel.querySelector('select[aria-label="Offline voice"]') as HTMLSelectElement).value).toBe("Synthetic local voice");
+  expect(panel.textContent).toContain("Generate Voice");
+  expect(panel.textContent).not.toContain("Could not check offline system voices");
+  expect(mockedApi.listOfflineVoices).toHaveBeenCalledTimes(2);
+});
+it("uses no-voice wording only after an explicitly empty discovery result",async()=>{
+  mockedApi.listOfflineVoices.mockResolvedValueOnce([]);
+  const {host}=await mountStoryboard({book:makeBook(),pages:makePages(1)});
+  host.querySelector<HTMLButtonElement>("#builder-tab-narration")!.click();flushSync();
+  const panel=host.querySelector("#builder-panel-narration")!;
+  await vi.waitFor(()=>{flushSync();expect(panel.textContent).toContain("No offline system voices detected");});
+  expect(panel.textContent).not.toContain("Could not check offline system voices");
+  expect(panel.textContent).toContain("Retry voices");
+  expect(panel.querySelector('select[aria-label="Offline voice"]')).toBeNull();
+});
