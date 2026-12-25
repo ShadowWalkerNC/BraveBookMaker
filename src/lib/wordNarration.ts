@@ -66,3 +66,69 @@ export function countSentences(text: string): number {
   if (!matches) return text.trim() ? 1 : 0;
   return matches.length;
 }
+
+export interface SpokenWordSpan {
+  wordIndex: number;
+  startChar: number;
+  endChar: number;
+}
+
+export interface SpokenWindow {
+  text: string;
+  spans: SpokenWordSpan[];
+}
+
+const CLOSING_PUNCT_RE = /^[.,!?;:)\]]+$/;
+
+/**
+ * Build natural spoken text from `fromIndex` while tracking exact character spans
+ * back to global page word indices so SpeechSynthesis `onboundary` events can
+ * highlight the right word without duplicating spacing bugs around punctuation.
+ */
+export function buildSpokenWindow(words: string[], fromIndex: number): SpokenWindow {
+  if (!Array.isArray(words) || words.length === 0) {
+    return { text: "", spans: [] };
+  }
+  const start = Math.min(Math.max(0, Math.floor(fromIndex)), words.length);
+  const spans: SpokenWordSpan[] = [];
+  let text = "";
+
+  for (let i = start; i < words.length; i += 1) {
+    const token = words[i];
+    if (token.length === 0) continue;
+    const attach = text.length > 0 && CLOSING_PUNCT_RE.test(token);
+    if (text.length > 0 && !attach) {
+      text += " ";
+    }
+    const startChar = text.length;
+    text += token;
+    spans.push({ wordIndex: i, startChar, endChar: text.length });
+  }
+
+  return { text, spans };
+}
+
+/** Resolve a SpeechSynthesis `charIndex` back to the global page word index. */
+export function resolveWordIndexAtCharOffset(
+  window: SpokenWindow,
+  charIndex: number,
+): number | null {
+  if (!window || window.spans.length === 0 || !Number.isFinite(charIndex) || charIndex < 0) {
+    return null;
+  }
+  const off = Math.floor(charIndex);
+  if (off >= window.text.length) return null;
+
+  for (const span of window.spans) {
+    if (off >= span.startChar && off < span.endChar) {
+      return span.wordIndex;
+    }
+  }
+  // If charIndex falls on an inter-word space, pick the next upcoming word if within text.
+  for (const span of window.spans) {
+    if (span.startChar >= off) {
+      return span.wordIndex;
+    }
+  }
+  return null;
+}

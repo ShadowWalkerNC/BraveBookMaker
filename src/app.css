@@ -2983,3 +2983,36 @@ h2[tabindex="-1"]:focus {
 .quiet-reader-shell .reader-cover-author,.quiet-reader-shell .reader-cover-age,.quiet-reader-shell .reader-cover-dedication{margin:.1rem 0}
 .quiet-reader-shell .quiet-notes{position:absolute;inset:3.2rem .5rem .5rem auto;max-width:min(28rem,95%);max-height:none;overflow:auto;z-index:10;margin:0}
 .quiet-reader-shell .reader-audio-bar{margin:0;padding:.2rem}
+
+/* v4 physical QA: reclaim reading height and bound art against measured flow,
+   not viewport height. Page/source identifiers and editing layout stay unchanged. */
+.is-reader .reader-mode-bar .btn,.quiet-reader-shell .toolbar .btn,.quiet-reader-shell .text-spread-nav .btn{min-height:32px;padding:.25rem .55rem}
+.quiet-reader-shell .reader-identity{text-align:center;min-width:0}
+.quiet-reader-shell .reader-identity .byline{margin:.1rem 0 0}
+.quiet-reader-shell .reader-command-row{display:flex;align-items:center;gap:.3rem;flex-wrap:wrap}
+.quiet-reader-shell .reader-command-row .reader-nav{flex:0 1 auto;gap:.35rem;min-width:0}
+.quiet-reader-shell .reader-command-row .quiet-tools{flex:1 1 auto;gap:.2rem;min-width:0}
+.quiet-reader-shell .reader-command-row .quiet-tool-group{gap:.2rem}
+.quiet-reader-shell .reader-command-row .reader-count{min-width:5.5rem;text-align:center}
+.quiet-reader-shell .text-spread-nav .quiet-voice-hint{margin-left:auto;line-height:1.2}
+.quiet-sheet.screen-page .quiet-plate{display:flex;flex-direction:column;align-items:center;break-inside:avoid;page-break-inside:avoid;max-height:100%;padding:.2rem;gap:.1rem;border-width:1px;margin:0 auto .3rem!important}
+.quiet-sheet.screen-page .quiet-plate img,.quiet-sheet.screen-page.reader-layout-full-bleed.has-art .reader-art img,.quiet-sheet.screen-page .quiet-plate img.fit-cover{display:block;flex:none;width:auto;height:auto;max-width:100%;max-height:var(--screen-art-height,96px);object-fit:contain}
+.quiet-sheet.screen-page .quiet-plate figcaption{flex:none;max-height:3rem;overflow:auto;padding:.1rem .2rem;line-height:1.2}
+@media(min-width:850px){.quiet-sheet.screen-page.wrap-art .quiet-plate{float:left;width:42%;margin:0 .9rem .3rem 0!important}}
+/* Compact editing workspace; layout selection remains the actual print setting. */
+@media (max-height:760px){
+ .is-builder .builder-shell{gap:.25rem}
+ .is-builder .builder-topbar{padding:.3rem .5rem;gap:.25rem}
+ .is-builder .builder-topbar .btn,.is-builder .builder-tool-tabs .builder-tab-btn,.is-builder .builder-dock .btn{min-height:32px;padding:.25rem .45rem}
+ .is-builder .builder-dock{padding:.3rem .5rem;gap:.3rem}
+ .is-builder .builder-topbar-actions{gap:.25rem}
+ .is-builder .builder-tabpanel .builder-spread{gap:.35rem;flex:1 1 auto}
+ .is-builder .builder-tabpanel .builder-spread.layout-art-top{grid-template-rows:auto minmax(8rem,1fr)}
+ .is-builder .builder-tabpanel .builder-spread.layout-art-top .art-frame{height:4.75rem;min-height:0;max-height:4.75rem}
+ .is-builder .builder-tabpanel .spread-pane{padding:.35rem;gap:.25rem}
+ .is-builder .builder-tabpanel .art-pane .btn,.is-builder .builder-tabpanel .alt-field input{min-height:32px;padding:.2rem .35rem}
+ .is-builder .builder-tabpanel .text-pane{min-height:8rem;overflow:auto}
+ .is-builder .builder-tabpanel .format-toolbar{gap:.2rem;padding-bottom:.2rem}
+ .is-builder .builder-tabpanel .tool-btn{min-height:32px;min-width:32px;padding:.1rem .35rem}
+ .is-builder .builder-tabpanel .wysiwyg-editor{min-height:5rem}
+}

@@ -13,6 +13,7 @@ vi.mock("../api", () => ({
   readCoverImage: vi.fn(),
   readPageImage: vi.fn(),
   readPageAudio: vi.fn(),
+  listNarrationStatus: vi.fn(),
   getReaderState: vi.fn(),
   saveReaderState: vi.fn(),
 }));
@@ -114,6 +115,7 @@ beforeEach(() => {
     return `data:image/png;base64,PAGE_${pageId}`;
   });
   mockedApi.readPageAudio.mockResolvedValue("data:audio/wav;base64,UklGRg==");
+  mockedApi.listNarrationStatus.mockResolvedValue([]);
   mockedApi.getReaderState.mockResolvedValue([]);
   mockedApi.saveReaderState.mockImplementation(async (_id, pageKey, noteText, inkJson) => ({
     page_key: pageKey,
@@ -123,11 +125,28 @@ beforeEach(() => {
   }));
 });
 
+const origSpeechSynthesisDescriptor = Object.getOwnPropertyDescriptor(window, "speechSynthesis");
+const origUtteranceDescriptor = Object.getOwnPropertyDescriptor(
+  globalThis,
+  "SpeechSynthesisUtterance",
+);
+
 afterEach(() => {
   while (mounted.length > 0) {
     const entry = mounted.pop()!;
     unmount(entry.app);
     entry.host.remove();
+  }
+  vi.restoreAllMocks();
+  if (origSpeechSynthesisDescriptor) {
+    Object.defineProperty(window, "speechSynthesis", origSpeechSynthesisDescriptor);
+  } else {
+    Reflect.deleteProperty(window, "speechSynthesis");
+  }
+  if (origUtteranceDescriptor) {
+    Object.defineProperty(globalThis, "SpeechSynthesisUtterance", origUtteranceDescriptor);
+  } else {
+    Reflect.deleteProperty(globalThis, "SpeechSynthesisUtterance");
   }
 });
 
@@ -357,8 +376,11 @@ it("keeps all source word anchors while paging the bounded reading screens",asyn
   (host.querySelectorAll(".reader-nav button")[1] as HTMLButtonElement).click();flushSync();
   await vi.waitFor(()=>expect(host.querySelectorAll(".quiet-word").length).toBe(600));
   const flow=host.querySelector(".screen-flow") as HTMLDivElement;
-  Object.defineProperties(flow,{clientWidth:{configurable:true,value:400},scrollWidth:{configurable:true,value:1672}});
+  Object.defineProperties(flow,{clientWidth:{configurable:true,value:400},clientHeight:{configurable:true,value:184},scrollWidth:{configurable:true,value:1672}});
   flow.dispatchEvent(new Event("scroll"));flushSync();
+  const maxArt=Number.parseFloat(flow.style.getPropertyValue("--screen-art-height"));
+  expect(maxArt).toBeGreaterThan(0);
+  expect(maxArt).toBeLessThan(184);
   const next=Array.from(host.querySelectorAll("button")).find(b=>b.textContent?.trim()==="Next text")!;
   expect(next.disabled).toBe(false);next.click();flushSync();
   expect(flow.scrollLeft).toBe(424);
@@ -368,9 +390,346 @@ it("keeps all source word anchors while paging the bounded reading screens",asyn
   expect(host.querySelector(".reader-count")?.textContent).toContain("Page 1 of 4");
   window.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",cancelable:true}));flushSync();
   expect(flow.scrollLeft).toBe(848);
+  Object.defineProperties(flow,{clientWidth:{configurable:true,value:500},scrollWidth:{configurable:true,value:2072}});
+  flow.dispatchEvent(new Event("scroll"));flushSync();
+  await vi.waitFor(()=>expect(flow.scrollLeft).toBe(1048));
   expect(host.querySelector(".reader-count")?.textContent).toContain("Page 1 of 4");
   const annotate=Array.from(host.querySelectorAll("button")).find(b=>b.textContent?.trim()==="Annotate")!;
   annotate.click();flushSync();
   expect(host.querySelector(".screen-page")).toBeNull();
   expect(host.querySelector(".quiet-ink.is-live")).not.toBeNull();
+});
+
+interface FakeUtterance {
+  text: string;
+  onboundary: ((ev: { charIndex: number }) => void) | null;
+  onend: (() => void) | null;
+  onerror: (() => void) | null;
+}
+
+function installFakeSpeech() {
+  const spoken: FakeUtterance[] = [];
+  class MockUtterance {
+    text: string;
+    onboundary: ((ev: { charIndex: number }) => void) | null = null;
+    onend: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    constructor(text: string) {
+      this.text = text;
+    }
+  }
+  const cancel = vi.fn();
+  const speak = vi.fn((u: FakeUtterance) => {
+    spoken.push(u);
+  });
+  Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+    configurable: true,
+    writable: true,
+    value: MockUtterance,
+  });
+  Object.defineProperty(window, "speechSynthesis", {
+    configurable: true,
+    writable: true,
+    value: { speak, cancel },
+  });
+  return { spoken, speak, cancel };
+}
+
+describe("FlatReader narration integration", () => {
+  it("shows honest no-audio, missing-audio, load-failed, playback-failed, and speech-unavailable messages", async () => {
+    // 1. Page 2 has no recorded audio attached
+    const pub = makePublication();
+    const { host: h1 } = mountReader(pub);
+    (h1.querySelectorAll(".quiet-markers .quiet-marker")[2] as HTMLButtonElement).click();
+    flushSync();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(h1.querySelector("audio")).toBeNull();
+      expect(h1.textContent).toContain("No recorded narration attached to Page 2.");
+    });
+
+    // 2. Page 1 audio_file set, but storage returns null -> missing alert & notes honest
+    mockedApi.readPageAudio.mockResolvedValueOnce(null);
+    const { host: h2 } = mountReader(makePublication());
+    (h2.querySelectorAll(".quiet-markers .quiet-marker")[1] as HTMLButtonElement).click();
+    flushSync();
+    await vi.waitFor(() => {
+      flushSync();
+      const alert = h2.querySelector('[role="alert"]');
+      expect(alert?.textContent?.toLowerCase()).toContain("missing");
+    });
+    const notesBtn2 = Array.from(h2.querySelectorAll(".quiet-tools button")).find(
+      (b) => b.textContent?.trim() === "Notes",
+    ) as HTMLButtonElement;
+    notesBtn2.click();
+    flushSync();
+    expect(h2.querySelector("#quiet-study-panel")?.textContent).not.toContain(
+      "Recorded narration ready.",
+    );
+
+    // 3. Page 1 readPageAudio rejects -> load failure alert
+    mockedApi.readPageAudio.mockRejectedValueOnce(new Error("Disk read error"));
+    const { host: h3 } = mountReader(makePublication());
+    (h3.querySelectorAll(".quiet-markers .quiet-marker")[1] as HTMLButtonElement).click();
+    flushSync();
+    await vi.waitFor(() => {
+      flushSync();
+      const alert = h3.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain("Disk read error");
+    });
+
+    // 4. Audio play() rejects -> playback failure alert
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockRejectedValueOnce(
+      new Error("Audio codec blocked"),
+    );
+    const { host: h4 } = mountReader(makePublication());
+    (h4.querySelectorAll(".quiet-markers .quiet-marker")[1] as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(h4.querySelector(".reader-audio-bar audio")).not.toBeNull();
+    });
+    const playBtn4 = Array.from(h4.querySelectorAll(".reader-audio-bar button")).find(
+      (b) => b.textContent?.trim() === "Play",
+    ) as HTMLButtonElement;
+    playBtn4.click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(h4.querySelector('[role="alert"]')?.textContent).toContain("Audio codec blocked");
+    });
+
+    // 5. Tapping a word when speechSynthesis is absent -> honest unavailable alert
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    const wordEl = h4.querySelector('.quiet-word[data-word-index="0"]') as HTMLElement;
+    wordEl.click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(h4.querySelector('[role="alert"]')?.textContent?.toLowerCase()).toContain(
+        "unavailable",
+      );
+    });
+  });
+
+  it("highlights active word on speechSynthesis boundary events and clears on stop", async () => {
+    const speech = installFakeSpeech();
+    const { host } = mountReader(makePublication());
+    (host.querySelectorAll(".quiet-markers .quiet-marker")[1] as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.querySelector('.quiet-word[data-word-index="0"]')).not.toBeNull();
+    });
+
+    (host.querySelector('.quiet-word[data-word-index="0"]') as HTMLElement).click();
+    flushSync();
+
+    expect(speech.speak).toHaveBeenCalledTimes(1);
+    const utter = speech.spoken[0];
+    const w0 = host.querySelector('.quiet-word[data-word-index="0"]')!;
+    expect(w0.classList.contains("is-active-word")).toBe(true);
+    expect(w0.getAttribute("aria-current")).toBe("true");
+
+    // Advance boundary to "velvet" (index 3)
+    utter.onboundary?.({ charIndex: utter.text.indexOf("velvet") });
+    flushSync();
+    expect(w0.classList.contains("is-active-word")).toBe(false);
+    expect(
+      host.querySelector('.quiet-word[data-word-index="3"]')?.classList.contains("is-active-word"),
+    ).toBe(true);
+
+    // Advance boundary to "flew" (index 5)
+    utter.onboundary?.({ charIndex: utter.text.indexOf("flew") });
+    flushSync();
+    expect(
+      host.querySelector('.quiet-word[data-word-index="3"]')?.classList.contains("is-active-word"),
+    ).toBe(false);
+    expect(
+      host.querySelector('.quiet-word[data-word-index="5"]')?.classList.contains("is-active-word"),
+    ).toBe(true);
+
+    // Stop reading cancels speech and clears highlight
+    const stopReadingBtn = Array.from(host.querySelectorAll(".quiet-tools button")).find(
+      (b) => b.textContent?.trim() === "Stop reading",
+    ) as HTMLButtonElement;
+    expect(stopReadingBtn).toBeTruthy();
+    stopReadingBtn.click();
+    flushSync();
+    expect(speech.cancel).toHaveBeenCalled();
+    expect(host.querySelector(".quiet-word.is-active-word")).toBeNull();
+  });
+
+  it("enforces mutual exclusion between recorded audio and device voice", async () => {
+    const speech = installFakeSpeech();
+    const playSpy = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+    const { host } = mountReader(makePublication());
+    (host.querySelectorAll(".quiet-markers .quiet-marker")[1] as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.querySelector(".reader-audio-bar audio")).not.toBeNull();
+    });
+
+    const getPlayBtn = () =>
+      Array.from(host.querySelectorAll(".reader-audio-bar button")).find((b) => {
+        const t = b.textContent?.trim();
+        return t === "Play" || t === "Pause";
+      }) as HTMLButtonElement;
+
+    getPlayBtn().click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(playSpy).toHaveBeenCalledTimes(1);
+      expect(getPlayBtn().textContent?.trim()).toBe("Pause");
+    });
+
+    // Tapping a word pauses recorded audio and starts device voice
+    pauseSpy.mockClear();
+    (host.querySelector('.quiet-word[data-word-index="0"]') as HTMLElement).click();
+    flushSync();
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(speech.speak).toHaveBeenCalledTimes(1);
+    expect(getPlayBtn().textContent?.trim()).toBe("Play");
+    expect(
+      host.querySelector('.quiet-word[data-word-index="0"]')?.classList.contains("is-active-word"),
+    ).toBe(true);
+
+    // Clicking Play cancels device voice, clears highlight, and resumes recorded audio
+    speech.cancel.mockClear();
+    getPlayBtn().click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(speech.cancel).toHaveBeenCalled();
+      expect(host.querySelector(".quiet-word.is-active-word")).toBeNull();
+      expect(playSpy).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("supports pause without reset and stop with currentTime reset to 0", async () => {
+    vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    const pauseSpy = vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+
+    const { host } = mountReader(makePublication());
+    (host.querySelectorAll(".quiet-markers .quiet-marker")[1] as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.querySelector(".reader-audio-bar audio")).not.toBeNull();
+    });
+
+    const audio = host.querySelector(".reader-audio-bar audio") as HTMLAudioElement;
+    const getBtn = (label: string) =>
+      Array.from(host.querySelectorAll(".reader-audio-bar button")).find(
+        (b) => b.textContent?.trim() === label,
+      ) as HTMLButtonElement;
+
+    getBtn("Play").click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(getBtn("Pause")).toBeTruthy();
+    });
+
+    // Simulate playback progress then Pause (must NOT reset currentTime)
+    audio.currentTime = 4.2;
+    pauseSpy.mockClear();
+    getBtn("Pause").click();
+    flushSync();
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(audio.currentTime).toBe(4.2);
+    expect(getBtn("Play")).toBeTruthy();
+
+    // Resume then click Stop (must reset currentTime to 0 and pause)
+    getBtn("Play").click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(getBtn("Pause")).toBeTruthy();
+    });
+    const stopBtn = getBtn("Stop");
+    expect(stopBtn).toBeTruthy();
+    pauseSpy.mockClear();
+    stopBtn.click();
+    flushSync();
+    expect(pauseSpy).toHaveBeenCalled();
+    expect(audio.currentTime).toBe(0);
+    expect(getBtn("Play")).toBeTruthy();
+  });
+
+  it("ignores stale utterance onerror callbacks and stale async page audio loads", async () => {
+    const speech = installFakeSpeech();
+    let resolvePage1Audio!: (v: string | null) => void;
+    mockedApi.readPageAudio.mockImplementationOnce(
+      () => new Promise((resolve) => { resolvePage1Audio = resolve; }),
+    );
+
+    const { host } = mountReader(makePublication());
+    const markers = host.querySelectorAll(".quiet-markers .quiet-marker") as NodeListOf<HTMLButtonElement>;
+
+    // Start async load on Page 1, then immediately navigate to Page 2 (no audio)
+    markers[1].click();
+    flushSync();
+    markers[2].click();
+    flushSync();
+
+    // Late resolution for Page 1 must NOT attach audio onto Page 2
+    resolvePage1Audio("data:audio/wav;base64,STALE_P1");
+    await new Promise((r) => setTimeout(r, 10));
+    flushSync();
+    expect(host.querySelector(".reader-count")?.textContent?.trim()).toBe("Page 2 of 4");
+    expect(host.querySelector(".reader-audio-bar audio")).toBeNull();
+
+    // Rapid word tap: utterance 1 error arriving after utterance 2 starts must be ignored
+    (host.querySelector('.quiet-word[data-word-index="0"]') as HTMLElement).click();
+    flushSync();
+    (host.querySelector('.quiet-word[data-word-index="2"]') as HTMLElement).click();
+    flushSync();
+    expect(speech.spoken.length).toBe(2);
+
+    speech.spoken[0].onerror?.();
+    flushSync();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(
+      host.querySelector('.quiet-word[data-word-index="2"]')?.classList.contains("is-active-word"),
+    ).toBe(true);
+  });
+
+  it("displays stale and unverified narration freshness notices", async () => {
+    mockedApi.listNarrationStatus.mockResolvedValueOnce([
+      {
+        page_id: "p1",
+        position: 1,
+        has_audio: true,
+        source_kind: "recorded",
+        voice_name: "",
+        speech_rate: 0,
+        is_stale: true,
+        freshness: "stale",
+      },
+    ]);
+    const { host: hStale } = mountReader(makePublication());
+    (hStale.querySelectorAll(".quiet-markers .quiet-marker")[1] as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(hStale.textContent?.toLowerCase()).toContain("out of date");
+    });
+
+    mockedApi.listNarrationStatus.mockResolvedValueOnce([
+      {
+        page_id: "p1",
+        position: 1,
+        has_audio: true,
+        source_kind: "unverified",
+        voice_name: "",
+        speech_rate: 0,
+        is_stale: false,
+        freshness: "unverified",
+      },
+    ]);
+    const { host: hUnv } = mountReader(makePublication());
+    (hUnv.querySelectorAll(".quiet-markers .quiet-marker")[1] as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      flushSync();
+      expect(hUnv.textContent?.toLowerCase()).toContain("unverified");
+    });
+  });
 });

@@ -49,11 +49,21 @@ describe("ephemeral longform reader",()=>{
     expect(host.querySelector("img")).toBeNull();
     click("View original artwork - Exact art");
     await vi.waitFor(()=>expect(host.querySelector("img")?.getAttribute("src")).toBe(png));
+    const art=host.querySelector("img")!;
+    expect(art.closest(".lf-art-preview")).not.toBeNull();
+    expect(host.querySelector(".lf-screen-flow")?.contains(art)).toBe(false);
+    const flow=host.querySelector<HTMLElement>(".lf-screen-flow")!;
+    // Svelte sets the boolean DOM property in jsdom; in a browser it also reflects the attribute.
+    expect(flow.inert || flow.hasAttribute("inert")).toBe(true);
+    expect(flow.getAttribute("aria-hidden")).toBe("true");
+    expect(host.querySelector(".screen-nav")?.contains(art)).toBe(false);
     expect(host.querySelector("script")).toBeNull();
     expect(ipc).toHaveBeenCalledWith("longform_art",{session:header.session,chapter:0,resourceId:0});
     expect(host.textContent).toContain("no link is active");
     click("Hide original artwork - Exact art");
     await vi.waitFor(()=>expect(host.querySelector("img")).toBeNull());
+    expect(!!flow.inert || flow.hasAttribute("inert")).toBe(false);
+    expect(flow.getAttribute("aria-hidden")).toBeNull();
     click("More text");
     await vi.waitFor(()=>expect(host.textContent).toContain("Continued"));
     click("Earlier text");
@@ -139,12 +149,18 @@ describe("ephemeral longform reader",()=>{
     ipc.mockImplementation(async command=>command==="list_longform_library"?{...emptyShelf,books,used_bytes:672} as never:undefined as never);
     app=mount(LongformReader,{target:host,props:{onBack:vi.fn()}});
     await vi.waitFor(()=>expect(host.querySelectorAll(".saved-edition").length).toBeGreaterThan(0));
+    const originalWidth=window.innerWidth,originalHeight=window.innerHeight;
+    Object.defineProperties(window,{innerWidth:{configurable:true,value:1103},innerHeight:{configurable:true,value:651}});
+    window.dispatchEvent(new Event("resize"));flushSync();
     const seen=new Set<string>();
-    const read=()=>{const rows=Array.from(host.querySelectorAll(".saved-edition"));expect(rows.length).toBeLessThanOrEqual(4);rows.forEach(r=>seen.add(r.querySelector("h3")!.textContent!));};
+    const read=()=>{const rows=Array.from(host.querySelectorAll(".saved-edition"));expect(rows.length).toBeLessThanOrEqual(3);rows.forEach(r=>seen.add(r.querySelector("h3")!.textContent!));};
     read();const next=()=>host.querySelector<HTMLButtonElement>('[aria-label="Next saved editions page"]')!;
     expect(next()).not.toBeNull();
     while(!next().disabled){next().click();flushSync();read();}
     expect(seen.size).toBe(6);expect(host.querySelector<HTMLButtonElement>('[aria-label="Previous saved editions page"]')!.disabled).toBe(false);
+    Object.defineProperties(window,{innerWidth:{configurable:true,value:1280},innerHeight:{configurable:true,value:672}});
+    window.dispatchEvent(new Event("resize"));flushSync();read();
+    Object.defineProperties(window,{innerWidth:{configurable:true,value:originalWidth},innerHeight:{configurable:true,value:originalHeight}});
   });
 });
 
