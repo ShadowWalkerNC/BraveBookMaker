@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { parseStoryBlocks } from "./richtext";
 import {
+  buildSpokenWindow,
   collectPageWords,
   countSentences,
   countWords,
+  resolveWordIndexAtCharOffset,
   splitRunPreservingSpaces,
   spokenTextFrom,
   tokenizeText,
@@ -46,5 +48,22 @@ describe("wordNarration", () => {
     expect(countSentences("One. Two! Three?")).toBe(3);
     expect(countSentences("No ending mark")).toBe(1);
     expect(countSentences("   ")).toBe(0);
+  });
+
+  it("builds spoken window attaching closing punctuation and maps charIndex to global word index", () => {
+    const blocks = parseStoryBlocks("The tiny lantern *glowed* by the mossy bridge.");
+    const words = collectPageWords(blocks);
+    // Notice split punctuation token "." after *glowed* or at sentence end.
+    const win = buildSpokenWindow(words, 0);
+    expect(win.text).toBe("The tiny lantern glowed by the mossy bridge.");
+    expect(resolveWordIndexAtCharOffset(win, 0)).toBe(0); // "The"
+    expect(resolveWordIndexAtCharOffset(win, 9)).toBe(2); // "lantern"
+    expect(resolveWordIndexAtCharOffset(win, win.text.indexOf("glowed"))).toBe(3);
+
+    const mid = buildSpokenWindow(words, 3);
+    expect(mid.text).toBe("glowed by the mossy bridge.");
+    expect(resolveWordIndexAtCharOffset(mid, 0)).toBe(3); // global index 3
+    expect(resolveWordIndexAtCharOffset(mid, mid.text.indexOf("mossy"))).toBe(6);
+    expect(resolveWordIndexAtCharOffset(mid, 999)).toBeNull();
   });
 });

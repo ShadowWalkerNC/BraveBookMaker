@@ -37,7 +37,7 @@
   let savedPage = $state(0);
   let viewportWidth = $state(1024);
   let viewportHeight = $state(700);
-  let savedSize = $derived(viewportWidth < 540 || viewportHeight < 580 ? 2 : viewportWidth < 760 ? 3 : 4);
+  let savedSize = $derived(viewportWidth < 540 || viewportHeight < 580 ? 2 : viewportHeight < 740 || viewportWidth < 760 ? 3 : 4);
   let savedPages = $derived(Math.max(1,Math.ceil((shelf?.books.length??0)/savedSize)));
   let currentSavedPage = $derived(Math.min(savedPage,savedPages-1));
   let shownSaved = $derived((shelf?.books??[]).slice(currentSavedPage*savedSize,(currentSavedPage+1)*savedSize));
@@ -76,12 +76,17 @@
   let priorStarts = $state<number[]>([]);
   let article = $state<HTMLElement | undefined>(undefined);
   let flow = $state<HTMLDivElement|null>(null);
-  let viewWidth=$state(0);let spread=$state(0);let spreads=$state(1);
-  function measureFlow(){if(!flow||flow.clientWidth<=0)return;viewWidth=flow.clientWidth;spreads=Math.max(1,Math.ceil((flow.scrollWidth+24)/(viewWidth+24)-0.01));spread=Math.min(spreads-1,Math.round(flow.scrollLeft/(viewWidth+24)));}
+  let viewWidth=$state(0);let spread=$state(0);let spreads=$state(1);let resizeSeq=0;
+  function measureFlow(){if(!flow||flow.clientWidth<=0)return;const oldWidth=viewWidth,w=flow.clientWidth,oldSpread=oldWidth>0?Math.round(flow.scrollLeft/(oldWidth+24)):0;viewWidth=w;if(oldWidth>0&&oldWidth!==w){const el=flow,seq=++resizeSeq;void tick().then(()=>{if(flow===el&&seq===resizeSeq){el.scrollLeft=oldSpread*(w+24);measureFlow();}});}spreads=Math.max(1,Math.ceil((flow.scrollWidth+24)/(viewWidth+24)-0.01));spread=Math.min(spreads-1,Math.round(flow.scrollLeft/(viewWidth+24)));}
   function moveSpread(delta:number){if(flow){flow.scrollLeft=Math.max(0,Math.min(spreads-1,spread+delta))*(viewWidth+24);measureFlow();}}
   $effect(()=>{const el=flow;void chunk;void font;void selectedArt;if(!el)return;const obs=typeof ResizeObserver==="undefined"?null:new ResizeObserver(measureFlow);obs?.observe(el);if(el.firstElementChild)obs?.observe(el.firstElementChild);const mutation=typeof MutationObserver==="undefined"?null:new MutationObserver(measureFlow);mutation?.observe(el,{childList:true,subtree:true});el.addEventListener("load",measureFlow,true);void tick().then(measureFlow);return()=>{obs?.disconnect();mutation?.disconnect();el.removeEventListener("load",measureFlow,true);};});
   const owner = crypto.randomUUID();
   let selectedArt = $state<number | null>(null);
+  let selectedMarker=$derived(chunk?.art.find(m=>m.resource_id===selectedArt)??null);
+  async function hideArt(){
+    const id=selectedArt;selectedArt=null;await tick();
+    if(id!==null)flow?.querySelector<HTMLButtonElement>(`button[data-resource-id="${id}"]`)?.focus({preventScroll:true});
+  }
   let alive = true;
   let request = 0;
 
@@ -197,7 +202,7 @@
       </aside>
 
       <article class="chapter-paper" bind:this={article} tabindex="-1" style:--lf-font={font + "px"}>
-        <div class="lf-screen-flow" bind:this={flow} onscroll={measureFlow} style:--screen-width={viewWidth+"px"}><div class="lf-flow-content">
+        <div class="lf-reading-area"><div class="lf-screen-flow" bind:this={flow} onscroll={measureFlow} inert={selectedMarker!==null} aria-hidden={selectedMarker!==null?"true":undefined} class:art-open={selectedMarker!==null} style:--screen-width={viewWidth+"px"}><div class="lf-flow-content">
         <p class="chapter-kicker">Chapter entry {activeIndex + 1} of {preview.chapters.length}</p>
         {#if chunk}
           <h1>{chunk.heading ?? "Spine entry " + (activeIndex + 1)}</h1>
@@ -207,7 +212,7 @@
           {#if chunk.start === 0}
             {#each chunk.art.filter((a) => a.after_text_blocks === 0) as marker}
               {#key preview.session + ":" + chunk.index + ":" + chunk.start + ":" + marker.resource_id}
-                <LongformArtwork marker={marker} session={preview.session} sha={preview.sha256} chapter={chunk.index} load={loadArt} selected={selectedArt === marker.resource_id} onSelect={() => selectedArt = selectedArt === marker.resource_id ? null : marker.resource_id} />
+                <div class="lf-art-marker"><button type="button" class="btn" data-resource-id={marker.resource_id} aria-expanded={selectedArt===marker.resource_id} onclick={()=>selectedArt=marker.resource_id}>View original artwork{marker.alt ? " - " + marker.alt : ""}</button></div>
               {/key}
             {/each}
           {/if}
@@ -215,15 +220,23 @@
             {#if !(chunk.start === 0 && i === 0 && block === chunk.heading)}<p class="chapter-text">{block}</p>{/if}
             {#each chunk.art.filter((a) => a.after_text_blocks === chunk!.start + i + 1) as marker}
               {#key preview.session + ":" + chunk.index + ":" + chunk.start + ":" + marker.resource_id}
-                <LongformArtwork marker={marker} session={preview.session} sha={preview.sha256} chapter={chunk.index} load={loadArt} selected={selectedArt === marker.resource_id} onSelect={() => selectedArt = selectedArt === marker.resource_id ? null : marker.resource_id} />
+                <div class="lf-art-marker"><button type="button" class="btn" data-resource-id={marker.resource_id} aria-expanded={selectedArt===marker.resource_id} onclick={()=>selectedArt=marker.resource_id}>View original artwork{marker.alt ? " - " + marker.alt : ""}</button></div>
               {/key}
             {/each}
           {/each}
           {#if chunk.total_blocks === 0 && chunk.art.length === 0}<p>No plain text in this entry.</p>{/if}
         {/if}
         </div></div>
+        {#if chunk && selectedMarker}
+          <div class="lf-art-preview" role="region" aria-label="Original artwork preview">
+            {#key preview.session+":"+chunk.index+":"+selectedMarker.resource_id}
+              <LongformArtwork marker={selectedMarker} session={preview.session} sha={preview.sha256} chapter={chunk.index} load={loadArt} selected={true} onSelect={hideArt} />
+            {/key}
+          </div>
+        {/if}
+        </div>
         {#if chunk}
-          <nav class="lf-nav screen-nav" aria-label="Reading screen pages"><button type="button" class="btn" onclick={()=>moveSpread(-1)} disabled={spread===0}>Previous screen</button><span role="status">Screen {spread+1} / {spreads}</span><button type="button" class="btn" onclick={()=>moveSpread(1)} disabled={spread>=spreads-1}>Next screen</button></nav>
+          <nav class="lf-nav screen-nav" aria-label="Reading screen pages"><button type="button" class="btn" onclick={()=>moveSpread(-1)} disabled={selectedMarker!==null||spread===0}>Previous screen</button><span role="status">Screen {spread+1} / {spreads}</span><button type="button" class="btn" onclick={()=>moveSpread(1)} disabled={selectedMarker!==null||spread>=spreads-1}>Next screen</button></nav>
           <footer class="lf-nav">
             <button type="button" class="btn" disabled={busy || priorStarts.length === 0} onclick={previousSection}>Earlier text</button>
             <span>{chunk.total_blocks === 0 ? "Artwork entry" : "Text blocks " + (chunk.start + 1) + "–" + (chunk.start + chunk.text_blocks.length) + " of " + chunk.total_blocks}</span>
@@ -296,15 +309,18 @@
   .longform:not(.is-landing) .lf-toolbar{gap:.35rem;font-size:.78rem}
   .longform:not(.is-landing) .lf-toolbar .btn{padding:.35rem .65rem;min-height:32px}
   .lf-layout{flex:1;min-height:0;align-items:stretch;grid-template-columns:minmax(170px,230px) minmax(0,1fr);gap:.5rem}
-  .chapter-list{min-height:0;overflow:auto;padding:.65rem}.chapter-list select{margin:.3rem 0}.chapter-list details{margin-top:.75rem}
+  .chapter-list{min-height:0;overflow:auto;padding:.65rem}.chapter-list h2{font-size:1rem}.chapter-list p{margin:.35rem 0;font-size:.82rem}.chapter-list select{margin:.3rem 0;min-height:32px}.chapter-list details{margin-top:.35rem;font-size:.82rem}.chapter-list .btn{min-height:32px;padding:.25rem .5rem}.chapter-list .lf-nav{gap:.25rem}
   .chapter-paper{display:flex;flex-direction:column;min-height:0;padding:.65rem;gap:.4rem}
+  .lf-reading-area{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
   .lf-screen-flow{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+  .lf-screen-flow.art-open{visibility:hidden}
+  .lf-art-preview{position:absolute;inset:0;min-height:0;min-width:0;display:flex;overflow:hidden}
+  .lf-art-marker{break-inside:avoid;margin:.3rem auto;text-align:center}
+  .lf-art-marker .btn{min-height:32px;padding:.3rem .6rem;white-space:normal}
   .lf-flow-content{height:100%;column-width:var(--screen-width,100%);column-gap:24px;column-fill:auto;overflow-wrap:anywhere}
   .lf-flow-content .chapter-text{max-width:none;line-height:1.55;margin:0 0 .8em}
   .chapter-paper .lf-nav{justify-content:space-between;gap:.25rem;font-size:.78rem;margin:0;padding:.25rem 0;border-top:1px solid #d8cbb2}
   .chapter-paper .lf-nav .btn{min-height:30px;padding:.25rem .45rem}
-  .lf-flow-content :global(.original-art){break-inside:avoid;max-width:100%;margin:.4rem auto}
-  .lf-flow-content :global(.original-art img){max-height: min(33vh, 100%);max-width:100%;object-fit:contain}
   @media(max-width:750px){.lf-layout{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.chapter-list{max-height:9rem}.chapter-list p{margin:.15rem 0}.chapter-list details{margin:.2rem 0}}
 </style>
 

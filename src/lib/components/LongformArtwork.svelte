@@ -1,11 +1,13 @@
 <script lang="ts">
-  import { onDestroy, untrack } from "svelte";
+  import { onDestroy, onMount, untrack } from "svelte";
   type Marker = { resource_id: number; after_text_blocks: number; alt: string | null };
   type Raster = { data_uri: string; width: number; height: number; source_width: number; source_height: number; source_sha256: string; edition_sha256: string };
   let { marker, session, sha, chapter, load, selected, onSelect }: {
     marker: Marker; session: string; sha: string; chapter: number; selected: boolean; onSelect:()=>void;
     load: (session:string,sha:string,chapter:number,resourceId:number,active:()=>boolean)=>Promise<Raster>;
   } = $props();
+  let closeButton=$state<HTMLButtonElement|null>(null);
+  onMount(()=>closeButton?.focus({preventScroll:true}));
   let art = $state<Raster | null>(null);
   let status = $state<"waiting"|"loading"|"ready"|"error">("waiting");
   let alive = true;
@@ -34,7 +36,7 @@
   onDestroy(() => { alive=false; generation++; art=null; });
 </script>
 <figure class="original-art">
-  <button type="button" class="btn" aria-expanded={selected} onclick={onSelect}>{selected ? "Hide original artwork" : "View original artwork"}{marker.alt ? " - " + marker.alt : ""}</button>
+  <button bind:this={closeButton} type="button" class="btn" aria-expanded={selected} onclick={onSelect}>{selected ? "Hide original artwork" : "View original artwork"}{marker.alt ? " - " + marker.alt : ""}</button>
   {#if selected && art && status === "ready"}
     <img src={art.data_uri} alt={marker.alt || "Original illustration from the selected edition"} width={art.width} height={art.height} />
     <figcaption>
@@ -48,10 +50,13 @@
   {/if}
 </figure>
 <style>
-  .original-art {margin:1.4rem auto;max-width:100%;text-align:center;color:#4e3b22}
-  img {display:block;max-width:100%;height:auto;margin:auto;border-radius:4px;object-fit:contain}
-  figcaption {font: .9rem/1.5 system-ui;padding:8px;overflow-wrap:anywhere}
-  details {text-align:left;margin:5px auto;max-width:60ch}
+  /* This viewer sits outside multicolumn flow. Its definite parent height is
+     apportioned to control, image and bounded attribution; no separate image fragments. */
+  .original-art {margin:0;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;gap:.25rem;align-items:center;text-align:center;color:#4e3b22}
+  .original-art>.btn {flex:none;min-height:32px;padding:.25rem .65rem;white-space:normal;max-width:100%;overflow-wrap:anywhere}
+  img {display:block;flex:1 1 0;min-height:0;height:0;width:100%;max-width:100%;margin:0 auto;border-radius:4px;object-fit:contain}
+  figcaption {flex:0 1 auto;min-height:0;max-height:32%;overflow:auto;font: .8rem/1.25 system-ui;padding:.1rem .25rem;overflow-wrap:anywhere}
+  details {text-align:left;margin:.1rem auto;max-width:60ch}
   details span {display:block}
   .hash {font: .7rem monospace;overflow-wrap:anywhere}
 </style>

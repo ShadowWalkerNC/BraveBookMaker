@@ -2,6 +2,7 @@
   import { tick, untrack } from "svelte";
   import {
     getReaderState,
+    listNarrationStatus,
     readCoverImage,
     readPageAudio,
     readPageImage,
@@ -31,13 +32,25 @@
   } from "../readerSettings";
   import { parseStoryBlocks } from "../richtext";
   import { inkCanvasBackingSize } from "../readerCanvasLayout";
-  import { ageBandLabel, trimLabel, type Publication } from "../types";
+  import {
+    createNarrationController,
+    type AudioPort,
+    type NarrationFreshness,
+    type NarrationSnapshot,
+    type SpeechPort,
+    type SpeechUtteranceHandle,
+  } from "../narrationController";
+  import {
+    ageBandLabel,
+    trimLabel,
+    type PageNarrationStatus,
+    type Publication,
+  } from "../types";
   import {
     collectPageWords,
     countSentences,
     countWords,
     splitRunPreservingSpaces,
-    spokenTextFrom,
     type RunPart,
   } from "../wordNarration";
 
@@ -58,6 +71,8 @@
 
   let flow = $state<HTMLDivElement | null>(null);
   let viewWidth = $state(0);
+  let artHeight = $state(96);
+  let resizeSeq = 0;
   let spread = $state(0);
   let spreads = $state(1);
   let wrapArt = $state(false);
@@ -65,7 +80,18 @@
     if (!flow) return;
     const w = flow.clientWidth;
     if (w <= 0) return;
+    const oldWidth=viewWidth;
+    const oldSpread=oldWidth>0?Math.round(flow.scrollLeft/(oldWidth+24)):0;
     viewWidth = w;
+    // The actual available page height (not window height or indefinite percent).
+    // Reserve measured caption plus figure padding, bottom margin and scrollbars.
+    const caption=flow.querySelector("figcaption");
+    const reserve=Math.min(Math.ceil(flow.clientHeight*.3),caption?.getBoundingClientRect().height??0);
+    if(flow.clientHeight>0) artHeight=Math.max(1,Math.floor(flow.clientHeight-reserve-42));
+    if(oldWidth>0 && oldWidth!==w){
+      const el=flow, seq=++resizeSeq;
+      void tick().then(()=>{if(flow===el&&seq===resizeSeq){el.scrollLeft=oldSpread*(w+24);measureFlow();}});
+    }
     spreads = Math.max(1, Math.ceil((flow.scrollWidth + 24) / (w + 24) - 0.01));
     spread = Math.min(spreads-1, Math.round(flow.scrollLeft / (w + 24)));
   }
@@ -92,7 +118,6 @@
   let readerSettings = $state(untrack(() => loadSettings()));
   let annotating = $state(false);
   let inkStrokes = $state<InkStrokes>([]);
-  let speaking = $state(false);
   let notesOpen = $state(false);
   let notesText = $state("");
   let canvasEl = $state<HTMLCanvasElement | null>(null);
@@ -121,11 +146,14 @@
     });
   }
 
-  function setIndex(nextIdx: number) {
+  function setIndex(nextIdx: number, preservePendingAutoPlay = false) {
     const clamped = clampIndex(nextIdx);
     if (clamped === index) return;
     flushPendingReaderState();
-    stopSpeaking();
+    if (!preservePendingAutoPlay) {
+      pendingAutoPlay = false;
+    }
+    narrationCtrl.stopAll();
     index = clamped;
     onIndexChange?.(clamped);
     spread = 0;
@@ -133,11 +161,140 @@
   }
   let coverUri = $state<string | null>(null);
   let imageUri = $state<string | null>(null);
-  let audioUri = $state<string | null>(null);
   let audioEl = $state<HTMLAudioElement | null>(null);
-  let isPlaying = $state(false);
   let autoAdvance = $state(false);
   let pendingAutoPlay = false;
+  let audioSrcShadow: string | null = null;
+  let onAudioEndedHook: (() => void) | null = null;
+  let invokingAudioPlay = false;
+  let invokingAudioPause = false;
+  let narrationStatusMap = $state<Record<string, PageNarrationStatus>>({});
+  let narration = $state<NarrationSnapshot>({
+    status: "idle-not-generated",
+    pageId: null,
+    audioFile: null,
+    audioFormat: null,
+    audioUri: null,
+    freshness: "none",
+    freshnessNotice: null,
+    activeWordIndex: null,
+    errorMessage: null,
+  });
+
+  function resolveBrowserSpeechPort(): SpeechPort | null {
+    if (
+      typeof window === "undefined" ||
+      !window.speechSynthesis ||
+      typeof SpeechSynthesisUtterance !== "function"
+    ) {
+      return null;
+    }
+    return {
+      speak(handle: SpeechUtteranceHandle) {
+        const synth = window.speechSynthesis;
+        if (!synth || typeof SpeechSynthesisUtterance !== "function") {
+          throw new Error("Device voice narration is unavailable in this environment.");
+        }
+        const utter = new SpeechSynthesisUtterance(handle.text);
+        utter.onboundary = (event: SpeechSynthesisEvent) => {
+          if (typeof event?.charIndex === "number") {
+            handle.onBoundary?.(event.charIndex);
+          }
+        };
+        utter.onend = () => handle.onEnd?.();
+        utter.onerror = () => handle.onError?.();
+        synth.speak(utter);
+      },
+      cancel() {
+        window.speechSynthesis?.cancel();
+      },
+    };
+  }
+
+  const audioPort: AudioPort = {
+    get src() {
+      return audioSrcShadow;
+    },
+    set src(value: string | null) {
+      audioSrcShadow = value;
+      if (!value && audioEl) {
+        audioEl.removeAttribute("src");
+      }
+    },
+    get currentTime() {
+      return audioEl ? audioEl.currentTime : 0;
+    },
+    set currentTime(value: number) {
+      if (audioEl) {
+        try {
+          audioEl.currentTime = value;
+        } catch {
+          // Unloaded media elements may reject seeking.
+        }
+      }
+    },
+    get paused() {
+      return audioEl ? audioEl.paused : true;
+    },
+    load() {
+      if (audioEl && typeof audioEl.load === "function") {
+        try {
+          audioEl.load();
+        } catch {
+          // Safe fallback for environments without full media load support.
+        }
+      }
+    },
+    play(): Promise<void> {
+      if (!audioEl) {
+        return Promise.reject(new Error("Audio player is not ready yet."));
+      }
+      invokingAudioPlay = true;
+      try {
+        const res = audioEl.play();
+        return Promise.resolve(res).then(
+          () => {
+            invokingAudioPlay = false;
+          },
+          (err: unknown) => {
+            invokingAudioPlay = false;
+            throw err;
+          },
+        );
+      } catch (err: unknown) {
+        invokingAudioPlay = false;
+        return Promise.reject(err);
+      }
+    },
+    pause() {
+      if (audioEl && typeof audioEl.pause === "function") {
+        invokingAudioPause = true;
+        try {
+          audioEl.pause();
+        } catch {
+          // Safe fallback for environments without full media pause support.
+        } finally {
+          invokingAudioPause = false;
+        }
+      }
+    },
+    setOnEnded(cb: () => void) {
+      onAudioEndedHook = cb;
+    },
+  };
+
+  const narrationCtrl = createNarrationController({
+    audio: audioPort,
+    speech: resolveBrowserSpeechPort(),
+    loadAudio: (targetPageId) => readPageAudio(publication.id, targetPageId),
+    onChange(next) {
+      narration = next;
+    },
+  });
+
+  let isPlaying = $derived(narration.status === "playing-recorded");
+  let speaking = $derived(narration.status === "speaking-device-voice");
+  let activeWordIndex = $derived(narration.activeWordIndex);
   let touchStartX = $state<number | null>(null);
   let touchStartY = $state<number | null>(null);
   let drawing = false;
@@ -170,7 +327,45 @@
     return current?.image_alt || "Page illustration";
   });
   let hasRecorded = $derived(!isCover && !!current?.audio_file);
-  let hasAnyBookAudio = $derived(publication.pages.some((p) => Boolean(p.audio_file)));
+  let currentFreshness = $derived<NarrationFreshness>(
+    !isCover && current ? (narrationStatusMap[current.id]?.freshness ?? "none") : "none",
+  );
+  let activeFreshnessNotice = $derived.by((): string | null => {
+    if (isCover || !current?.audio_file) return null;
+    if (narration.freshnessNotice) return narration.freshnessNotice;
+    if (currentFreshness === "stale") {
+      return "Narration may be out of date (page text changed since this audio was attached).";
+    }
+    if (currentFreshness === "unverified") {
+      return "Narration status is unverified (missing or mismatched narration metadata).";
+    }
+    return null;
+  });
+  let notesNarrationSummary = $derived.by(() => {
+    if (isCover) return "No recorded narration for the cover.";
+    switch (narration.status) {
+      case "loading":
+        return "Loading recorded narration…";
+      case "missing-audio":
+        return narration.errorMessage ?? "Recorded audio file is missing from local storage.";
+      case "error-load-failed":
+        return narration.errorMessage ?? "Could not load recorded narration.";
+      case "error-playback-failed":
+        return narration.errorMessage ?? "Could not play recorded narration.";
+      case "ready":
+      case "playing-recorded":
+      case "paused-recorded":
+        return activeFreshnessNotice
+          ? `Recorded narration loaded (${activeFreshnessNotice})`
+          : "Recorded narration ready.";
+      case "speaking-device-voice":
+        return "Reading aloud with device voice.";
+      default:
+        return hasRecorded
+          ? "Recorded narration attached (not loaded)."
+          : "No recorded narration for this page.";
+    }
+  });
 
   interface RenderRun {
     kind: "plain" | "bold" | "italic";
@@ -243,40 +438,70 @@
     };
   });
 
-  // Load story page narration audio and reset playback on page turn.
+  // Load narration freshness metadata once per opened book.
   $effect(() => {
-    const page = current;
-    isPlaying = false;
-    if (audioEl) {
-      audioEl.pause();
-      audioEl.currentTime = 0;
-    }
-    if (!page || !page.audio_file) {
-      audioUri = null;
-      pendingAutoPlay = false;
-      return;
-    }
+    const bookId = publication.id;
     let active = true;
-    readPageAudio(publication.id, page.id)
-      .then((uri) => {
-        if (!active) return;
-        audioUri = uri;
-        if (uri && pendingAutoPlay) {
-          pendingAutoPlay = false;
-          requestAnimationFrame(() => {
-            void audioEl?.play().catch(() => {});
-          });
-        }
-      })
-      .catch(() => {
-        if (active) {
-          audioUri = null;
-          pendingAutoPlay = false;
-        }
-      });
+    narrationStatusMap = {};
+    if (typeof listNarrationStatus === "function") {
+      listNarrationStatus(bookId)
+        .then((rows) => {
+          if (!active) return;
+          const next: Record<string, PageNarrationStatus> = {};
+          for (const row of rows ?? []) {
+            next[row.page_id] = row;
+          }
+          narrationStatusMap = next;
+        })
+        .catch(() => {
+          if (active) narrationStatusMap = {};
+        });
+    }
     return () => {
       active = false;
     };
+  });
+
+  // Load story page narration audio via controller and reset playback on page turn.
+  $effect(() => {
+    void publication.id;
+    const cover = isCover;
+    const page = current;
+    const words = pageWords;
+    if (cover || !page) {
+      pendingAutoPlay = false;
+      untrack(() => {
+        void narrationCtrl.loadPage({
+          pageId: COVER_PAGE_ID,
+          words: [],
+          audioFile: null,
+          freshness: "none",
+        });
+      });
+      return;
+    }
+    const targetId = page.id;
+    const audioFile = page.audio_file;
+    untrack(() => {
+      const freshness = currentFreshness;
+      void narrationCtrl
+        .loadPage({
+          pageId: targetId,
+          words,
+          audioFile,
+          freshness,
+        })
+        .then(async () => {
+          const snap = narrationCtrl.getSnapshot();
+          if (pendingAutoPlay && snap.pageId === targetId && snap.status === "ready" && snap.audioUri) {
+            pendingAutoPlay = false;
+            await tick();
+            if (narrationCtrl.getSnapshot().pageId === targetId) {
+              void narrationCtrl.playRecorded();
+            }
+          }
+        });
+    });
   });
 
   // Load durable private reader ink/notes from SQLite once per opened book.
@@ -347,50 +572,27 @@
     }
   });
 
-  // Cancel device voice speech on mode exit or unmount.
+  // Cancel device voice speech and recorded playback on mode exit or unmount.
   $effect(() => {
     return () => {
-      try {
-        window.speechSynthesis?.cancel();
-      } catch {
-        // Speech is optional; ignore missing API.
-      }
+      pendingAutoPlay = false;
+      narrationCtrl.stopAll();
     };
   });
 
   function stopSpeaking() {
-    speaking = false;
-    try {
-      window.speechSynthesis?.cancel();
-    } catch {
-      // Speech is optional; ignore missing API.
-    }
+    narrationCtrl.stopAll();
   }
 
-  function speakFromWord(fromIndex: number) {
-    stopSpeaking();
-    const text = spokenTextFrom(pageWords, fromIndex);
-    if (!text) return;
-    try {
-      const synth = window.speechSynthesis;
-      if (!synth) return;
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.onend = () => {
-        speaking = false;
-      };
-      utter.onerror = () => {
-        speaking = false;
-      };
-      speaking = true;
-      synth.speak(utter);
-    } catch {
-      speaking = false;
-    }
+  function stopAllNarration() {
+    pendingAutoPlay = false;
+    narrationCtrl.stopAll();
   }
 
   function handleWordClick(wordIndex: number) {
     if (annotating) return;
-    speakFromWord(wordIndex);
+    pendingAutoPlay = false;
+    narrationCtrl.speakFromWord(wordIndex);
   }
 
   function redrawInk() {
@@ -503,7 +705,7 @@
 
   function toggleAnnotating() {
     annotating = !annotating;
-    if (annotating) stopSpeaking();
+    if (annotating) stopAllNarration();
   }
 
   function changeTypeScale(delta: number) {
@@ -536,28 +738,34 @@
   }
 
   function stopAudio() {
-    pendingAutoPlay = false;
-    if (audioEl) {
-      audioEl.pause();
-      audioEl.currentTime = 0;
-    }
-    isPlaying = false;
+    stopAllNarration();
   }
 
   function togglePlay() {
-    if (!audioEl) return;
-    if (audioEl.paused) {
-      void audioEl.play().catch(() => {});
+    if (isPlaying) {
+      narrationCtrl.pauseRecorded();
     } else {
-      audioEl.pause();
+      void narrationCtrl.playRecorded();
+    }
+  }
+
+  function handleNativeAudioPlay() {
+    if (invokingAudioPlay || narration.status === "playing-recorded") return;
+    void narrationCtrl.playRecorded();
+  }
+
+  function handleNativeAudioPause() {
+    if (invokingAudioPause || audioEl?.ended) return;
+    if (narration.status === "playing-recorded") {
+      narrationCtrl.pauseRecorded();
     }
   }
 
   function handleAudioEnded() {
-    isPlaying = false;
+    onAudioEndedHook?.();
     if (autoAdvance && index < pageCount) {
       pendingAutoPlay = true;
-      setIndex(index + 1);
+      setIndex(index + 1, true);
     }
   }
 
@@ -647,18 +855,17 @@
   <button type="button" class="btn btn-secondary" onclick={goBack} aria-label="Back to library">
     &larr; Library
   </button>
-  <h2 tabindex="-1" bind:this={headingEl}>{publication.title}</h2>
+  <div class="reader-identity"><h2 tabindex="-1" bind:this={headingEl}>{publication.title}</h2><p class="byline">by {publication.author} &middot; {ageBandLabel(publication.age_band)}</p></div>
   {#if onEdit}
     <button type="button" class="btn btn-secondary" onclick={onEdit}>Open Builder</button>
   {/if}
 </div>
 
-<p class="byline">by {publication.author} &middot; {ageBandLabel(publication.age_band)}</p>
 
 {#if pageCount === 0}
   <p>This book has no pages yet.</p>
 {:else}
-  <nav class="reader-nav" aria-label="Reader pages">
+  <div class="reader-command-row"><nav class="reader-nav" aria-label="Reader pages">
     <button type="button" class="btn btn-secondary" onclick={prev} disabled={index === 0} title="Previous source page">
       &larr; Previous
     </button>
@@ -765,13 +972,7 @@
         </button>
       </div>
     {/if}
-  </div>
-
-  {#if !isCover && pageWords.length > 0 && !annotating}
-    <p class="quiet-voice-hint">
-      Tap a word to hear the page read from there (device voice).
-    </p>
-  {/if}
+  </div></div>
   {#if annotating}
     <p class="quiet-voice-hint" role="status">
       Annotating original page: draw with mouse, touch, or pen. Scroll inside the page if needed; ink keeps its original page coordinates.
@@ -784,6 +985,7 @@
       <span role="status">Screen {spread+1} / {spreads}</span>
       <button type="button" class="btn btn-secondary btn-compact" onclick={()=>moveSpread(1)} disabled={spread>=spreads-1}>Next text</button>
       {#if hasPageArt && viewWidth>=560}<button type="button" class="btn btn-secondary btn-compact" aria-pressed={wrapArt} onclick={()=>wrapArt=!wrapArt}>{wrapArt?"Center art":"Wrap text around art"}</button>{/if}
+      {#if pageWords.length>0}<span class="quiet-voice-hint">Tap a word to hear the page read from there (device voice).</span>{/if}
     </nav>
   {/if}
   <div class={`quiet-desk desk-${readerSettings.deskTheme}`} class:annotation-mode={annotating}>
@@ -865,7 +1067,7 @@
         ontouchstart={handleTouchStart}
         ontouchend={handleTouchEnd}
       >
-        <div class="screen-flow" bind:this={flow} onscroll={measureFlow} style:--screen-width={viewWidth+"px"}><div class="quiet-sheet-body">
+        <div class="screen-flow" bind:this={flow} onscroll={measureFlow} style:--screen-width={viewWidth+"px"} style:--screen-art-height={artHeight+"px"}><div class="quiet-sheet-body">
           <canvas
             class="quiet-ink"
             class:is-live={annotating}
@@ -898,6 +1100,8 @@
                   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions: word taps are pointer-only by design so tabs and screen readers treat story text as plain text -->
                   <span
                     class="quiet-word"
+                    class:is-active-word={activeWordIndex === part.index}
+                    aria-current={activeWordIndex === part.index ? "true" : undefined}
                     data-word-index={part.index}
                     title="Read from here (device voice)"
                     onclick={() => handleWordClick(part.index)}>{part.word}</span>
@@ -935,18 +1139,26 @@
     {/if}
   </div>
 
-  {#if !isCover && audioUri}
+  {#if !isCover && narration.audioUri}
     <div class="reader-audio-bar" role="region" aria-label="Read-aloud narration">
       <button type="button" class="btn btn-primary btn-compact" onclick={togglePlay}>
         {isPlaying ? "Pause" : "Play"}
       </button>
+      <button
+        type="button"
+        class="btn btn-secondary btn-compact"
+        onclick={stopAllNarration}
+        disabled={!isPlaying && narration.status !== "paused-recorded"}
+      >
+        Stop
+      </button>
       <audio
         bind:this={audioEl}
         controls
-        src={audioUri}
+        src={narration.audioUri}
         aria-label={`Narration for page ${index}`}
-        onplay={() => (isPlaying = true)}
-        onpause={() => (isPlaying = false)}
+        onplay={handleNativeAudioPlay}
+        onpause={handleNativeAudioPause}
         onended={handleAudioEnded}
       ></audio>
       <button
@@ -959,9 +1171,21 @@
         Auto-turn pages
       </button>
     </div>
-  {:else if !isCover && hasAnyBookAudio}
+  {:else if !isCover && narration.status === "loading"}
+    <p class="reader-audio-status" role="status" aria-live="polite">
+      Loading recorded narration&hellip;
+    </p>
+  {:else if !isCover && narration.status === "idle-not-generated" && !narration.errorMessage}
     <p class="reader-audio-missing" role="status">
       No recorded narration attached to Page {index}.
+    </p>
+  {/if}
+  {#if !isCover && narration.errorMessage}
+    <p class="reader-audio-error" role="alert">{narration.errorMessage}</p>
+  {/if}
+  {#if !isCover && activeFreshnessNotice}
+    <p class="reader-audio-freshness" role="status" aria-live="polite">
+      {activeFreshnessNotice}
     </p>
   {/if}
 
@@ -1008,11 +1232,7 @@
           <div><dt>Artwork</dt><dd>{artworkNote}</dd></div>
           <div>
             <dt>Narration</dt>
-            <dd>
-              {hasRecorded
-                ? "Recorded narration ready."
-                : "No recorded narration for this page."}
-            </dd>
+            <dd>{notesNarrationSummary}</dd>
           </div>
         </dl>
       </section>
@@ -1060,3 +1280,33 @@
   {/if}
 {/if}
 </section>
+
+<style>
+  .quiet-word.is-active-word {
+    background: rgba(214, 158, 46, 0.35);
+    outline: 2px solid rgba(156, 74, 31, 0.65);
+    outline-offset: 1px;
+    border-radius: 4px;
+  }
+
+  .reader-audio-status,
+  .reader-audio-freshness {
+    margin: 0.25rem 0 0;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.9rem;
+    border-radius: 6px;
+    background: rgba(156, 74, 31, 0.1);
+    color: inherit;
+  }
+
+  .reader-audio-error {
+    margin: 0.25rem 0 0;
+    padding: 0.4rem 0.65rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    border-radius: 6px;
+    background: rgba(185, 56, 56, 0.14);
+    border: 1px solid rgba(185, 56, 56, 0.45);
+    color: #8f2424;
+  }
+</style>

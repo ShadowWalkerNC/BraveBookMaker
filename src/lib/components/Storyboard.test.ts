@@ -1026,4 +1026,181 @@ describe("Storyboard", () => {
       expect(reopened.host.textContent).toContain("1/4 audio");
     });
   });
+
+  it("refreshes narration status after saving a recorded clip so stale badge clears", async () => {
+    const origMediaDevices = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    const origMediaRecorder = Object.getOwnPropertyDescriptor(globalThis, "MediaRecorder");
+
+    try {
+      const stopTrack = vi.fn();
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: {
+          getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: stopTrack }] })),
+        },
+      });
+
+      class FakeMediaRecorder {
+        static isTypeSupported = () => true;
+        mimeType = "audio/webm";
+        ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+        onstop: (() => void) | null = null;
+        start() {}
+        stop() {
+          this.ondataavailable?.({
+            data: new Blob([new Uint8Array([1, 2, 3, 4])], { type: "audio/webm" }),
+          });
+          this.onstop?.();
+        }
+      }
+      Object.defineProperty(globalThis, "MediaRecorder", {
+        configurable: true,
+        writable: true,
+        value: FakeMediaRecorder,
+      });
+
+      const pages = makePages(4);
+      pages[0].audio_file = "old-rec.wav";
+      let statusCall = 0;
+      mockedApi.listNarrationStatus.mockImplementation(async () => {
+        statusCall += 1;
+        if (statusCall === 1) {
+          return [
+            {
+              page_id: "page-1",
+              position: 1,
+              has_audio: true,
+              source_kind: "recorded",
+              voice_name: "",
+              speech_rate: 0,
+              is_stale: true,
+              freshness: "stale",
+            },
+          ];
+        }
+        return [
+          {
+            page_id: "page-1",
+            position: 1,
+            has_audio: true,
+            source_kind: "recorded",
+            voice_name: "",
+            speech_rate: 0,
+            is_stale: false,
+            freshness: "current",
+          },
+        ];
+      });
+      mockedApi.readPageAudio.mockResolvedValue("data:audio/webm;base64,AQIDBA==");
+      mockedApi.savePageAudioBytes.mockResolvedValue({
+        ...pages[0],
+        audio_file: "page-1-rec.webm",
+      });
+
+      const { host } = await mountStoryboard({ book: makeBook(), pages });
+      await vi.waitFor(() => {
+        flushSync();
+        expect(host.textContent).toContain("! Stale audio");
+      });
+
+      const narrationTab = host.querySelector("#builder-tab-narration") as HTMLButtonElement;
+      narrationTab.click();
+      flushSync();
+
+      const recordBtn = Array.from(host.querySelectorAll("#builder-panel-narration button")).find(
+        (b) => b.textContent?.includes("Record"),
+      ) as HTMLButtonElement;
+      recordBtn.click();
+      await vi.waitFor(() => {
+        flushSync();
+        expect(recordBtn.textContent).toContain("Stop");
+      });
+
+      recordBtn.click();
+      await vi.waitFor(() => {
+        flushSync();
+        expect(mockedApi.savePageAudioBytes).toHaveBeenCalledWith(
+          "book-1",
+          "page-1",
+          expect.any(String),
+        );
+        expect(statusCall).toBeGreaterThanOrEqual(2);
+        expect(host.textContent).not.toContain("! Stale audio");
+        expect(host.textContent).not.toContain("Narration may be out of date");
+      });
+    } finally {
+      if (origMediaDevices) {
+        Object.defineProperty(navigator, "mediaDevices", origMediaDevices);
+      } else {
+        Reflect.deleteProperty(navigator, "mediaDevices");
+      }
+      if (origMediaRecorder) {
+        Object.defineProperty(globalThis, "MediaRecorder", origMediaRecorder);
+      } else {
+        Reflect.deleteProperty(globalThis, "MediaRecorder");
+      }
+    }
+  });
+
+  it("does not leak generated voice audioUri onto another page when user switches pages mid-TTS", async () => {
+    const pages = makePages(4);
+    pages[0].text = "Synthetic sentence one.";
+    pages[1].text = "Synthetic sentence two.";
+    mockedApi.listOfflineVoices.mockResolvedValue([
+      { name: "Microsoft David Desktop", culture: "en-US", gender: "Male" },
+    ]);
+    mockedApi.listNarrationStatus.mockResolvedValue([]);
+    let resolveTts!: (p: Page) => void;
+    mockedApi.generatePageTts.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveTts = resolve;
+        }),
+    );
+    mockedApi.readPageAudio.mockResolvedValue("data:audio/wav;base64,PAGE1_TTS");
+
+    const { host } = await mountStoryboard({ book: makeBook(), pages });
+    const narrationTab = host.querySelector("#builder-tab-narration") as HTMLButtonElement;
+    narrationTab.click();
+    flushSync();
+
+    await vi.waitFor(() => {
+      flushSync();
+      const genBtn = Array.from(host.querySelectorAll("#builder-panel-narration button")).find(
+        (b) => b.textContent?.includes("Generate Voice"),
+      );
+      expect(genBtn).toBeTruthy();
+    });
+
+    const genBtn = Array.from(host.querySelectorAll("#builder-panel-narration button")).find(
+      (b) => b.textContent?.includes("Generate Voice"),
+    ) as HTMLButtonElement;
+    genBtn.click();
+    flushSync();
+
+    // User switches to Page 2 while Page 1 TTS synthesis is still pending
+    const pageChips = Array.from(
+      host.querySelectorAll('.page-strip [role="tab"]'),
+    ) as HTMLButtonElement[];
+    pageChips[1].click();
+    flushSync();
+    expect(pageChips[1].getAttribute("aria-selected")).toBe("true");
+
+    const statusCallsBefore = mockedApi.listNarrationStatus.mock.calls.length;
+
+    // Now Page 1 TTS resolves
+    resolveTts({ ...pages[0], audio_file: "page-1-tts.wav" });
+    await vi.waitFor(() => {
+      flushSync();
+      expect(mockedApi.listNarrationStatus.mock.calls.length).toBeGreaterThan(statusCallsBefore);
+    });
+    await new Promise((r) => setTimeout(r, 10));
+    flushSync();
+
+    // Page 2 has NO audio and must NOT display Page 1's generated audio preview
+    const previewAudio = host.querySelector(
+      '#builder-panel-narration audio[aria-label="Page narration preview"]',
+    ) as HTMLAudioElement | null;
+    expect(previewAudio).toBeNull();
+  });
 });

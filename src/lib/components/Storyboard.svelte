@@ -922,9 +922,13 @@
               ...loaded,
               pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
             };
+            void refreshNarrationStatuses(targetBookId);
           }
-          if (selectedPageId === targetPageId) {
-            audioUri = await readPageAudio(targetBookId, targetPageId);
+          if (selectedPageId === targetPageId && loaded?.book.id === targetBookId) {
+            const nextUri = await readPageAudio(targetBookId, targetPageId);
+            if (selectedPageId === targetPageId && loaded?.book.id === targetBookId) {
+              audioUri = nextUri;
+            }
           }
           toastSuccess(`Saved narration for Page ${targetPosition}.`);
         } catch (e: unknown) {
@@ -997,20 +1001,29 @@
       toastError(`Page ${selectedPage.position} is empty. Write and save story text first.`);
       return;
     }
+    const targetBookId = loaded.book.id;
+    const targetPageId = selectedPage.id;
     audioBusy = true;
     try {
       const updated = await generatePageTts(
-        loaded.book.id,
-        selectedPage.id,
+        targetBookId,
+        targetPageId,
         selectedVoice || null,
         voiceRate,
       );
-      loaded = {
-        ...loaded,
-        pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
-      };
-      audioUri = await readPageAudio(loaded.book.id, updated.id);
-      void refreshNarrationStatuses(loaded.book.id);
+      if (loaded && loaded.book.id === targetBookId) {
+        loaded = {
+          ...loaded,
+          pages: loaded.pages.map((p) => (p.id === updated.id ? updated : p)),
+        };
+        void refreshNarrationStatuses(targetBookId);
+      }
+      if (selectedPageId === targetPageId && loaded?.book.id === targetBookId) {
+        const nextUri = await readPageAudio(targetBookId, updated.id);
+        if (selectedPageId === targetPageId && loaded?.book.id === targetBookId) {
+          audioUri = nextUri;
+        }
+      }
       toastSuccess(`Generated offline narration for Page ${updated.position}.`);
     } catch (e: unknown) {
       toastError(e instanceof Error ? e.message : String(e));
