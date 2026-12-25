@@ -3,6 +3,7 @@
   import ArtworkLibrary from "./lib/components/ArtworkLibrary.svelte";
   import Shelf from "./lib/components/Shelf.svelte";
   import Reader from "./lib/components/Reader.svelte";
+  import LongformReader from "./lib/components/LongformReader.svelte";
   import Storyboard from "./lib/components/Storyboard.svelte";
   import NewBookForm from "./lib/components/NewBookForm.svelte";
   import ToastHost from "./lib/components/ToastHost.svelte";
@@ -13,7 +14,8 @@
     | { name: "reader"; bookId: string }
     | { name: "storyboard"; bookId: string }
     | { name: "new" }
-    | { name: "artwork" };
+    | { name: "artwork" }
+    | { name: "longform" };
 
   let view = $state<View>({ name: "shelf" });
   let viewMode = $state<"spine" | "3d" | "list">("spine");
@@ -79,11 +81,12 @@
     </div>
   </header>
 
-  <main id="main" class="app-main" class:app-main-wide={view.name === "storyboard"} class:reader-enter={view.name === "reader"} tabindex="-1">
+  <main id="main" class="app-main" class:app-main-wide={view.name === "storyboard"} class:reader-enter={view.name === "reader" || view.name === "longform"} tabindex="-1">
     {#if view.name === "artwork"}
       <ArtworkLibrary onBack={goShelf} />
     {:else if view.name === "shelf"}
       <button type="button" class="btn" onclick={()=>{view={name:"artwork"};}}>Illustrations library (review)</button>
+      <button type="button" class="btn" onclick={()=>{view={name:"longform"};}}>Read a local EPUB</button>
       {#key shelfKey}
         <Shelf
           {viewMode}
@@ -96,6 +99,8 @@
           onNew={() => (view = { name: "new" })}
         />
       {/key}
+    {:else if view.name === "longform"}
+      <LongformReader onBack={goShelf} />
     {:else if view.name === "reader"}
       <Reader
         bookId={view.bookId}
