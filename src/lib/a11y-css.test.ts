@@ -88,3 +88,14 @@ describe("must-fix slice 1 stylesheet contract", () => {
     expect(css).toMatch(/@media\s*\(max-width:\s*40rem\)\s*\{[\s\S]*\.art-meta-fields[\s\S]*grid-template-columns:\s*1fr/);
   });
 });
+
+// Compact Builder physically clipped Save when a minimum-size editor exceeded
+// its flex allocation. CSS contract (not browser geometry): only editable
+// content may shrink and scroll; the action footer is an independent row.
+it("reserves the compact builder Save row and bounds only the editor",()=>{
+  const compact=css.slice(css.lastIndexOf("@media (max-height:760px)"));
+  expect(compact).toMatch(/\.is-builder \.builder-tabpanel \.editor-body\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*hidden/s);
+  expect(compact).toMatch(/\.is-builder \.builder-tabpanel \.wysiwyg-editor\s*\{[^}]*min-height:\s*0[^}]*overflow-y:\s*auto/s);
+  expect(compact).toMatch(/\.is-builder \.builder-tabpanel \.editor-footer\s*\{[^}]*flex-shrink:\s*0/s);
+  expect(compact).toMatch(/\.is-builder \.builder-tabpanel \.editor-footer \.btn\s*\{[^}]*min-height:\s*32px/s);
+});
