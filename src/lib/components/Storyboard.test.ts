@@ -862,4 +862,168 @@ describe("Storyboard", () => {
     const rightsSelect = host.querySelector("#studio-rights") as HTMLSelectElement;
     expect(rightsSelect.value).toBe("unverified-private");
   });
+
+  it("compact_builder_tabs_and_keyboard_navigation", async () => {
+    const { host } = await mountStoryboard({ book: makeBook(), pages: makePages(4) });
+    const toolTablist = host.querySelector(
+      '[role="tablist"][aria-label="Builder workspace tools"]',
+    ) as HTMLElement | null;
+    expect(toolTablist).toBeTruthy();
+
+    const tabs = Array.from(toolTablist!.querySelectorAll('[role="tab"]')) as HTMLButtonElement[];
+    expect(tabs.length).toBe(3);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[1].getAttribute("aria-selected")).toBe("false");
+    expect(tabs[2].getAttribute("aria-selected")).toBe("false");
+
+    const spreadPanel = host.querySelector("#builder-panel-spread") as HTMLElement;
+    const studioPanel = host.querySelector("#builder-panel-studio") as HTMLElement;
+    const narrationPanel = host.querySelector("#builder-panel-narration") as HTMLElement;
+    expect(spreadPanel.hidden).toBe(false);
+    expect(studioPanel.hidden).toBe(true);
+    expect(narrationPanel.hidden).toBe(true);
+
+    // ArrowRight / End / Home keyboard navigation on tool tablist
+    tabs[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    flushSync();
+    expect(tabs[1].getAttribute("aria-selected")).toBe("true");
+    expect(studioPanel.hidden).toBe(false);
+    expect(spreadPanel.hidden).toBe(true);
+
+    tabs[1].dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    flushSync();
+    expect(tabs[2].getAttribute("aria-selected")).toBe("true");
+    expect(narrationPanel.hidden).toBe(false);
+
+    tabs[2].dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    flushSync();
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(spreadPanel.hidden).toBe(false);
+
+    // Alt+ArrowRight / Alt+ArrowLeft navigates pages when clean
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true }),
+    );
+    flushSync();
+    const pageChips = Array.from(
+      host.querySelectorAll('.page-strip [role="tab"]'),
+    ) as HTMLButtonElement[];
+    expect(pageChips[1].getAttribute("aria-selected")).toBe("true");
+
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true }),
+    );
+    flushSync();
+    expect(pageChips[0].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keyboard_navigation_blocks_unsaved_edits_and_preserves_assets", async () => {
+    const pages = makePages(4);
+    pages[0].image_file = "page-1-orig.png";
+    pages[0].audio_file = "page-1-orig.wav";
+    mockedApi.readPageImage.mockResolvedValue("data:image/png;base64,iVBORw0KGgo=");
+    mockedApi.readPageAudio.mockResolvedValue("data:audio/wav;base64,UklGRg==");
+
+    const { host } = await mountStoryboard({ book: makeBook(), pages });
+    const editor = host.querySelector('[contenteditable="true"]') as HTMLElement;
+    editor.innerHTML = "<p>Unsaved human edit</p>";
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+
+    // Alt+ArrowRight must NOT silently discard unsaved edits or assets
+    window.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true }),
+    );
+    flushSync();
+    expect(host.textContent).toContain("Unsaved changes on Page 1");
+
+    const keepBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Keep editing"),
+    ) as HTMLButtonElement;
+    keepBtn.click();
+    flushSync();
+
+    const pageChips = Array.from(
+      host.querySelectorAll('.page-strip [role="tab"]'),
+    ) as HTMLButtonElement[];
+    expect(pageChips[0].getAttribute("aria-selected")).toBe("true");
+    expect(editor.textContent).toContain("Unsaved human edit");
+    expect(host.querySelector('img[src^="data:image/png"]')).toBeTruthy();
+  });
+
+  it("save_reopen_preserves_portable_manuscript_text_progress_and_error_feedback", async () => {
+    // Fictional authored-style manuscript; no external file or private book.
+    const manuscript = "The small lantern shone beside the window.\n\n“Come in,” Mira said. “There’s room for one more.”";
+    const pages = makePages(4);
+    pages[0].text = "";
+    pages[0].image_file = "fictional-page-01.jpg";
+    pages[0].audio_file = "fictional-page-01.wav";
+    mockedApi.readPageImage.mockResolvedValue("data:image/jpeg;base64,/9j/4AAQ");
+    mockedApi.readPageAudio.mockResolvedValue("data:audio/wav;base64,UklGRg==");
+
+    const { host } = await mountStoryboard({ book: makeBook(), pages });
+    // Empty save produces explicit alert + aria-invalid
+    const saveBtn = Array.from(host.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("Save page"),
+    ) as HTMLButtonElement;
+    saveBtn.click();
+    flushSync();
+    expect(host.querySelector("#story-field-error")?.textContent).toBeTruthy();
+    expect(host.querySelector('[contenteditable="true"]')?.getAttribute("aria-invalid")).toBe("true");
+
+    // Enter verbatim fictional two-paragraph text + alt + caption and save
+    const editor = host.querySelector('[contenteditable="true"]') as HTMLElement;
+    editor.textContent = manuscript;
+    editor.dispatchEvent(new Event("input", { bubbles: true }));
+    const altInput = host.querySelector("#page-image-alt") as HTMLInputElement;
+    altInput.value = "A lantern beside a window";
+    altInput.dispatchEvent(new Event("input", { bubbles: true }));
+    const capInput = host.querySelector("#page-caption") as HTMLInputElement;
+    capInput.value = "Fictional opening illustration";
+    capInput.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+
+    const savedPage: Page = {
+      ...pages[0],
+      text: manuscript,
+      image_alt: "A lantern beside a window",
+      caption: "Fictional opening illustration",
+    };
+    mockedApi.savePage.mockResolvedValue(savedPage);
+    saveBtn.click();
+
+    await vi.waitFor(() => {
+      flushSync();
+      expect(host.textContent).toContain("Saved");
+      expect(host.textContent).toContain("1/4 art");
+      expect(host.textContent).toContain("1/4 audio");
+    });
+
+    expect(mockedApi.savePage).toHaveBeenCalledWith(expect.objectContaining({
+      text: manuscript, image_alt: "A lantern beside a window", caption: "Fictional opening illustration",
+    }));
+
+    // Simulate close & reopen (remount with saved state; afterEach unmounts both cleanly)
+    host.remove();
+    const reopenedPages = [savedPage, ...pages.slice(1)];
+    const reopened = await mountStoryboard({
+      book: makeBook({ written_pages: 1 }),
+      pages: reopenedPages,
+    });
+    await vi.waitFor(() => {
+      flushSync();
+      const reEditor = reopened.host.querySelector('[contenteditable="true"]') as HTMLElement;
+      const paraTexts = Array.from(reEditor.querySelectorAll("p")).map((p) => p.textContent?.trim());
+      const expectedParas = manuscript.split(/\n\s*\n/).map((s) => s.trim());
+      expect(paraTexts).toEqual(expectedParas);
+      expect((reopened.host.querySelector("#page-image-alt") as HTMLInputElement).value).toBe(
+        "A lantern beside a window",
+      );
+      expect((reopened.host.querySelector("#page-caption") as HTMLInputElement).value).toBe(
+        "Fictional opening illustration",
+      );
+      expect(reopened.host.textContent).toContain("1/4 art");
+      expect(reopened.host.textContent).toContain("1/4 audio");
+    });
+  });
 });

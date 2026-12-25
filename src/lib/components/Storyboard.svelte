@@ -125,7 +125,14 @@
   let selectedVoice = $state<string>("");
   let voiceRate = $state<number>(0);
   let narrationStatuses = $state<PageNarrationStatus[]>([]);
-  let showStudioPanel = $state(false);
+  type BuilderTab = "spread" | "studio" | "narration";
+  let activeTab = $state<BuilderTab>("spread");
+  let tabRefs = $state<Record<BuilderTab, HTMLButtonElement | null>>({
+    spread: null,
+    studio: null,
+    narration: null,
+  });
+  let showStudioPanel = $derived(activeTab === "studio");
   let studioConfig = $state<IllustrationSettings>({
     enabled: false,
     provider: "disabled",
@@ -244,6 +251,9 @@
 
   let writtenCount = $derived(
     (loaded?.pages ?? []).filter((p) => p.text.trim().length > 0).length,
+  );
+  let illustratedCount = $derived(
+    (loaded?.pages ?? []).filter((p) => Boolean(p.image_file)).length,
   );
   let narratedCount = $derived(
     narrationStatuses.length > 0
@@ -1193,19 +1203,81 @@
     }
   }
 
+  const BUILDER_TABS: BuilderTab[] = ["spread", "studio", "narration"];
+
+  function setBuilderTab(next: BuilderTab, focusTab = false) {
+    activeTab = next;
+    if (focusTab) {
+      requestAnimationFrame(() => tabRefs[next]?.focus());
+    }
+  }
+
+  function handleToolTabKeydown(event: KeyboardEvent, current: BuilderTab) {
+    const idx = BUILDER_TABS.indexOf(current);
+    if (idx < 0) return;
+    let next: BuilderTab | null = null;
+    if (event.key === "ArrowRight") next = BUILDER_TABS[(idx + 1) % BUILDER_TABS.length];
+    else if (event.key === "ArrowLeft") next = BUILDER_TABS[(idx - 1 + BUILDER_TABS.length) % BUILDER_TABS.length];
+    else if (event.key === "Home") next = BUILDER_TABS[0];
+    else if (event.key === "End") next = BUILDER_TABS[BUILDER_TABS.length - 1];
+    if (next) {
+      event.preventDefault();
+      setBuilderTab(next, true);
+    }
+  }
+
+  function handlePageChipKeydown(event: KeyboardEvent, idx: number) {
+    if (!loaded || loaded.pages.length === 0) return;
+    let targetIdx: number | null = null;
+    if (event.key === "ArrowRight") targetIdx = Math.min(loaded.pages.length - 1, idx + 1);
+    else if (event.key === "ArrowLeft") targetIdx = Math.max(0, idx - 1);
+    else if (event.key === "Home") targetIdx = 0;
+    else if (event.key === "End") targetIdx = loaded.pages.length - 1;
+    if (targetIdx !== null && targetIdx !== idx) {
+      event.preventDefault();
+      selectPage(loaded.pages[targetIdx].id);
+    }
+  }
+
   function handleKeydown(event: KeyboardEvent) {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
       if (showIntakeModal) {
-      showIntakeModal = false;
-      return;
-    }
-    if (showCoverModal) {
+        return;
+      }
+      if (showCoverModal) {
         void handleSaveCoverSettings();
       } else {
         void saveCurrentPage();
       }
       return;
+    }
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !showIntakeModal && !showCoverModal) {
+      if (event.key === "ArrowRight") {
+        event.preventDefault();
+        goNext();
+        return;
+      }
+      if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        goPrev();
+        return;
+      }
+      if (event.key === "1") {
+        event.preventDefault();
+        setBuilderTab("spread", true);
+        return;
+      }
+      if (event.key === "2") {
+        event.preventDefault();
+        setBuilderTab("studio", true);
+        return;
+      }
+      if (event.key === "3") {
+        event.preventDefault();
+        setBuilderTab("narration", true);
+        return;
+      }
     }
     if (event.key !== "Escape" || event.defaultPrevented) return;
     if (showPdfPreflight) {
@@ -1222,6 +1294,10 @@
     }
     if (pendingLeaveAction) {
       cancelLeave();
+      return;
+    }
+    if (activeTab !== "spread") {
+      setBuilderTab("spread", true);
       return;
     }
     guardNavigation(onBack);
@@ -1270,9 +1346,34 @@
             style={`width: ${progressPct}%`}
           ></div>
         </div>
-        <span class="progress-label">
-          {writtenCount}/{pageCount} pages ({progressPct}%)
-        </span>
+        <div class="progress-metrics">
+          <span class="progress-label">
+            {writtenCount}/{pageCount} pages ({progressPct}%)
+          </span>
+          <span class="progress-pill" aria-label={`${illustratedCount} of ${pageCount} pages illustrated`}>
+            {illustratedCount}/{pageCount} art
+          </span>
+          <span class="progress-pill" aria-label={`${narratedCount} of ${pageCount} pages narrated`}>
+            {narratedCount}/{pageCount} audio
+          </span>
+          {#if currentNarrationStatus?.freshness === "unverified"}
+            <button
+              type="button"
+              class="progress-pill progress-pill-warn"
+              onclick={() => setBuilderTab("narration", true)}
+            >
+              ! Unverified audio
+            </button>
+          {:else if currentNarrationStatus?.is_stale}
+            <button
+              type="button"
+              class="progress-pill progress-pill-warn"
+              onclick={() => setBuilderTab("narration", true)}
+            >
+              ! Stale audio
+            </button>
+          {/if}
+        </div>
       </div>
 
       <div class="builder-topbar-actions">
@@ -1443,7 +1544,73 @@
       <button type="button" class="btn btn-primary" onclick={onRead}>Open Reader</button>
     </div>
   {:else if selectedPage}
-    <!-- Zone 2: Viewport-locked Book Spread (4 live layouts) -->
+    <!-- Compact Workspace Tool Tabs (fixed 48px row, zero vertical bloat) -->
+    <div class="builder-tool-tabs" role="tablist" aria-label="Builder workspace tools">
+      <button
+        id="builder-tab-spread"
+        bind:this={tabRefs.spread}
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "spread"}
+        aria-controls="builder-panel-spread"
+        tabindex={activeTab === "spread" ? 0 : -1}
+        class="builder-tab-btn"
+        class:is-active={activeTab === "spread"}
+        onclick={() => setBuilderTab("spread")}
+        onkeydown={(e) => handleToolTabKeydown(e, "spread")}
+      >
+        Write &amp; Spread
+        {#if isDirty}
+          <span class="tab-badge tab-badge-warn" aria-label="Unsaved changes">*</span>
+        {/if}
+      </button>
+      <button
+        id="builder-tab-studio"
+        bind:this={tabRefs.studio}
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "studio"}
+        aria-controls="builder-panel-studio"
+        tabindex={activeTab === "studio" ? 0 : -1}
+        class="builder-tab-btn"
+        class:is-active={activeTab === "studio"}
+        onclick={() => setBuilderTab("studio")}
+        onkeydown={(e) => handleToolTabKeydown(e, "studio")}
+      >
+        Scene &amp; Studio
+        {#if sceneRefBoard && sceneRefBoard.slots.length > 0}
+          <span class="tab-badge">{sceneRefBoard.slots.length}</span>
+        {/if}
+      </button>
+      <button
+        id="builder-tab-narration"
+        bind:this={tabRefs.narration}
+        type="button"
+        role="tab"
+        aria-selected={activeTab === "narration"}
+        aria-controls="builder-panel-narration"
+        tabindex={activeTab === "narration" ? 0 : -1}
+        class="builder-tab-btn"
+        class:is-active={activeTab === "narration"}
+        onclick={() => setBuilderTab("narration")}
+        onkeydown={(e) => handleToolTabKeydown(e, "narration")}
+      >
+        Narration
+        <span class="tab-badge">{narratedCount}/{pageCount}</span>
+        {#if currentNarrationStatus?.freshness === "unverified" || currentNarrationStatus?.is_stale}
+          <span class="tab-badge tab-badge-warn" aria-label="Needs narration review">!</span>
+        {/if}
+      </button>
+    </div>
+
+    <!-- Zone 2A: Viewport-locked Book Spread (4 live layouts) -->
+    <div
+      id="builder-panel-spread"
+      role="tabpanel"
+      aria-labelledby="builder-tab-spread"
+      hidden={activeTab !== "spread"}
+      class="builder-tabpanel"
+    >
     <div class={`builder-spread layout-${pageLayout}`}>
       <!-- Illustration Panel -->
       <section class="spread-pane art-pane" aria-label="Page illustration">
@@ -1455,7 +1622,7 @@
               class="btn btn-secondary btn-compact"
               class:is-pressed={showStudioPanel}
               aria-expanded={showStudioPanel}
-              onclick={() => (showStudioPanel = !showStudioPanel)}
+              onclick={() => (activeTab = activeTab === "studio" ? "spread" : "studio")}
               disabled={busy}
             >
               Art Direction &amp; Provider
@@ -1756,15 +1923,23 @@
       </section>
     </div>
 
-    <!-- Optional Collapsible Art Direction & Illustration Provider Settings (default OFF) -->
-    {#if showStudioPanel}
+    </div>
+
+    <!-- Zone 2B: Bounded Scene, Character & Optional Provider Panel -->
+    <div
+      id="builder-panel-studio"
+      role="tabpanel"
+      aria-labelledby="builder-tab-studio"
+      hidden={activeTab !== "studio"}
+      class="builder-tabpanel builder-tabpanel-scroll"
+    >
       <section class="studio-panel" aria-label="Art Direction and Provider Settings">
         <div class="pane-header">
           <span class="pane-label">Art Direction &amp; Optional Illustration Provider</span>
           <button
             type="button"
             class="btn btn-secondary btn-compact"
-            onclick={() => (showStudioPanel = false)}
+            onclick={() => (activeTab = "spread")}
           >
             Hide
           </button>
@@ -1904,10 +2079,34 @@
             <br />{studioEstimate.consent_label}
           </p>
         {/if}
-      </section>
-    {/if}
 
-    <!-- Read-Aloud Page Narration Bar (local recording & audio import) -->
+        {#if sceneRefBoard && sceneRefBoard.slots.length > 0}
+          <div class="studio-ref-detail" role="region" aria-label="Attached scene and character references">
+            <span class="pane-label">Attached Character &amp; Scene References ({sceneRefBoard.slots.length})</span>
+            <ul class="studio-ref-list">
+              {#each sceneRefBoard.slots as slot (slot.role)}
+                <li>
+                  <strong>{slot.role}:</strong> {slot.label}
+                  {#if slot.source_note}
+                    <span class="narration-hint"> &middot; {slot.source_note}</span>
+                  {/if}
+                  <span class="narration-hint"> ({slot.provenance})</span>
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+      </section>
+    </div>
+
+    <!-- Zone 2C: Bounded Read-Aloud Narration Panel -->
+    <div
+      id="builder-panel-narration"
+      role="tabpanel"
+      aria-labelledby="builder-tab-narration"
+      hidden={activeTab !== "narration"}
+      class="builder-tabpanel builder-tabpanel-scroll"
+    >
     <section class="narration-bar" aria-label={`Page ${selectedPage.position} read-aloud narration`}>
       <span class="pane-label">
         Read-Aloud Narration (Page {selectedPage.position} &middot; {narratedCount}/{pageCount} narrated)
@@ -1996,6 +2195,7 @@
         Audio stays local &amp; in .pagemaster backups &middot; PDF &amp; standard EPUB are visual-only.
       </p>
     </section>
+    </div>
 
     <!-- Zone 3: Fixed Bottom Page Navigation & Progress Strip -->
     <footer class="builder-dock" aria-label="Page navigation">
@@ -2011,9 +2211,11 @@
         </button>
 
         <div class="page-strip" role="tablist" aria-label="Book pages">
-          {#each loaded.pages as page (page.id)}
+          {#each loaded.pages as page, pageIdx (page.id)}
             {@const isCurrent = page.id === selectedPageId}
             {@const isFilled = page.text.trim().length > 0}
+            {@const hasArt = Boolean(page.image_file)}
+            {@const hasAudio = Boolean(page.audio_file)}
             <button
               type="button"
               role="tab"
@@ -2025,6 +2227,7 @@
               class:is-dirty={isCurrent && isDirty}
               class:is-drop-target={dropTargetPageId === page.id && draggedPageId !== page.id}
               onclick={() => selectPage(page.id)}
+              onkeydown={(e) => handlePageChipKeydown(e, pageIdx)}
               ondragstart={(e) => {
                 draggedPageId = page.id;
                 e.dataTransfer?.setData("text/plain", page.id);
@@ -2051,7 +2254,7 @@
                 dropTargetPageId = null;
               }}
               disabled={busy}
-              title={isFilled ? `Page ${page.position} (written; drag to reorder)` : `Page ${page.position} (empty; drag to reorder)`}
+              title={`Page ${page.position} (${isFilled ? "written" : "empty"}${hasArt ? ", illustrated" : ""}${hasAudio ? ", narrated" : ""}; drag to reorder)`}
             >
               <span>{page.position}</span>
               <span
@@ -2424,3 +2627,149 @@
     </div>
   </div>
 {/if}
+
+
+<style>
+  .progress-metrics {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .progress-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--cream);
+    color: var(--ink-soft);
+    font-size: 0.74rem;
+    font-weight: 700;
+    line-height: 1.25;
+  }
+
+  .progress-pill-warn {
+    cursor: pointer;
+    border-color: var(--amber);
+    background: #fdf6e7;
+    color: #6f4800;
+    min-height: 32px;
+  }
+
+  .builder-tool-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    flex-shrink: 0;
+    border-bottom: 2px solid var(--border);
+    padding-bottom: 0.3rem;
+  }
+
+  .builder-tab-btn {
+    font: inherit;
+    font-size: 0.84rem;
+    font-weight: 700;
+    min-height: 48px;
+    min-width: 48px;
+    padding: 0.3rem 0.85rem;
+    border-radius: 10px 10px 6px 6px;
+    border: 2px solid var(--border);
+    background: var(--cream);
+    color: var(--ink-soft);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+
+  .builder-tab-btn:hover {
+    color: var(--ink);
+    border-color: var(--ink-soft);
+  }
+
+  .builder-tab-btn.is-active {
+    background: var(--card);
+    color: var(--ink);
+    border-color: var(--accent);
+    box-shadow: inset 0 -3px 0 var(--accent);
+  }
+
+  .builder-tab-btn:focus-visible,
+  .progress-pill-warn:focus-visible {
+    outline: 3px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  .tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.05rem 0.42rem;
+    border-radius: 999px;
+    background: var(--cream-deep);
+    color: var(--ink);
+    font-size: 0.72rem;
+    font-weight: 700;
+  }
+
+  .tab-badge-warn {
+    background: #fdf6e7;
+    color: #6f4800;
+    border: 1px solid var(--amber);
+  }
+
+  .builder-tabpanel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .builder-tabpanel[hidden] {
+    display: none !important;
+  }
+
+  .builder-tabpanel-scroll {
+    overflow-y: auto;
+    padding-right: 0.15rem;
+  }
+
+  .studio-ref-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .studio-ref-list {
+    margin: 0;
+    padding-left: 1.25rem;
+    font-size: 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  @media (max-width: 40rem) {
+    .builder-tool-tabs {
+      display: grid;
+      grid-template-columns: 1fr;
+    }
+
+    .builder-tab-btn {
+      justify-content: space-between;
+      border-radius: 8px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .builder-tab-btn {
+      transition: none;
+    }
+  }
+</style>
